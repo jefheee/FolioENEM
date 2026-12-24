@@ -1,26 +1,106 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "katex/dist/katex.min.css";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-newsreader), ui-serif, Georgia, serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* Blackout Studio (Padrão) */
+:root {
+  --background: #0A0A0B;
+  --foreground: #F4F4F5;
+  --card: #111113;
+  --card-foreground: #F4F4F5;
+  --popover: #141417;
+  --popover-foreground: #F4F4F5;
+  --primary: #D4A359;
+  --primary-foreground: #0A0A0B;
+  --secondary: #18181B;
+  --secondary-foreground: #E4E4E7;
+  --muted: #18181B;
+  --muted-foreground: #A1A1AA;
+  --accent: #1C1C20;
+  --accent-foreground: #F4F4F5;
+  --destructive: #E5534B;
+  --border: #222226;
+  --input: #222226;
+  --ring: #D4A359;
+  --radius: 0.5rem;
+}
+
+/* Modo Papel Oficial (Leitura de Prova Real) */
+[data-theme="paper"] {
+  --background: #FBFBF9;
+  --foreground: #141413;
+  --card: #FFFFFF;
+  --card-foreground: #141413;
+  --popover: #FFFFFF;
+  --popover-foreground: #141413;
+  --primary: #8C5E1A;
+  --primary-foreground: #FBFBF9;
+  --secondary: #F2F0EA;
+  --secondary-foreground: #141413;
+  --muted: #F2F0EA;
+  --muted-foreground: #5C5B57;
+  --accent: #EFECE4;
+  --accent-foreground: #141413;
+  --destructive: #B91C1C;
+  --border: #DFDDD5;
+  --input: #DFDDD5;
+  --ring: #8C5E1A;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased selection:bg-primary/25 selection:text-foreground;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Tipografia editorial para leitura no Modo Papel */
+[data-theme="paper"] .exam-reading-prose {
+  font-family: var(--font-newsreader), Georgia, serif;
+}
+
+/* Folha pautada de 30 linhas para Redação */
+.essay-ruled-sheet {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent,
+    transparent 31px,
+    var(--border) 31px,
+    var(--border) 32px
+  );
+  line-height: 32px;
 }
