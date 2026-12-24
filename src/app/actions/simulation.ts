@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { estimateTriScore, type CalibratedItem } from "@/lib/pedagogy/irt";
 
 const CreateSimulationSchema = z.object({
-  mode: z.enum(["oficial_dia1", "oficial_dia2", "personalizado"]),
+  mode: z.enum(["oficial_dia1", "oficial_dia2", "personalizado", "diagnostico"]),
   examId: z.string().uuid().optional().nullable(),
   essayOrder: z.enum(["inicio", "livre", "fim"]).default("livre"),
   languageChoice: z.enum(["ingles", "espanhol"]).default("ingles"),
@@ -14,6 +14,14 @@ const CreateSimulationSchema = z.object({
   customCount: z.number().int().min(5).max(90).optional(),
   customMinutes: z.number().int().min(10).max(360).optional(),
 });
+
+function shuffleInPlace<T>(arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
 
 export async function createSimulation(input: z.infer<typeof CreateSimulationSchema>) {
   const parsed = CreateSimulationSchema.parse(input);
@@ -41,6 +49,37 @@ export async function createSimulation(input: z.infer<typeof CreateSimulationSch
     questionIds = qs
       .filter((q) => q.language === null || q.language === parsed.languageChoice)
       .map((q) => q.id);
+  } else if (parsed.mode === "diagnostico") {
+    // Mini-Simulado Diagnóstico: 4 questões de cada área (LC, CH, CN, MT) = 16 questões, 45 min
+    durationSeconds = 45 * 60;
+    const diagnosticAreas = ["LC", "CH", "CN", "MT"] as const;
+
+    const results = await Promise.all(
+      diagnosticAreas.map((area) =>
+        supabase
+          .from("questions")
+          .select("id, language")
+          .eq("area", area)
+          .limit(120),
+      ),
+    );
+
+    const selected: string[] = [];
+    for (let idx = 0; idx < diagnosticAreas.length; idx++) {
+      const { data: areaRows, error: areaErr } = results[idx];
+      if (areaErr || !areaRows?.length) continue;
+
+      const eligible = areaRows.filter(
+        (q) => q.language === null || q.language === parsed.languageChoice,
+      );
+      shuffleInPlace(eligible);
+      selected.push(...eligible.slice(0, 4).map((q) => q.id));
+    }
+
+    if (selected.length === 0) {
+      throw new Error("Não há questões suficientes no acervo para gerar o diagnóstico.");
+    }
+    questionIds = selected;
   } else {
     const areas = parsed.customAreas?.length ? parsed.customAreas : ["LC", "CH", "CN", "MT"];
     const count = parsed.customCount ?? 30;
@@ -55,11 +94,7 @@ export async function createSimulation(input: z.infer<typeof CreateSimulationSch
     if (error || !qs?.length) throw new Error("Nenhuma questão encontrada para os filtros.");
 
     const filtered = qs.filter((q) => q.language === null || q.language === parsed.languageChoice);
-    // Embaralhamento Fisher-Yates simples
-    for (let i = filtered.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [filtered[i], filtered[j]] = [filtered[j], filtered[i]];
-    }
+    shuffleInPlace(filtered);
     questionIds = filtered.slice(0, count).map((q) => q.id);
   }
 

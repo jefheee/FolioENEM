@@ -3,11 +3,48 @@ import { z } from "zod";
 
 let cachedClient: GoogleGenAI | null = null;
 
+const PLACEHOLDER_TOKENS = [
+  "your_",
+  "sua_",
+  "changeme",
+  "placeholder",
+  "todo",
+  "replace_me",
+  "insert_",
+  "coloque_",
+  "example",
+  "dummy",
+];
+
+/**
+ * Verifica se a chave GEMINI_API_KEY está configurada com valor real (não vazio e não placeholder).
+ * Seguro para chamar em Server Components, Server Actions e Route Handlers.
+ */
+export function isAiEnabled(): boolean {
+  const raw = process.env.GEMINI_API_KEY?.trim();
+  if (!raw || raw.length < 10) {
+    return false;
+  }
+
+  const lower = raw.toLowerCase();
+  if (/^<.*>$/.test(raw) || /^\[.*\]$/.test(raw)) {
+    return false;
+  }
+
+  for (const token of PLACEHOLDER_TOKENS) {
+    if (lower.includes(token)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
+  if (!isAiEnabled()) {
     throw new Error("GEMINI_API_KEY não configurada no servidor.");
   }
+  const apiKey = process.env.GEMINI_API_KEY!.trim();
   if (!cachedClient) {
     cachedClient = new GoogleGenAI({ apiKey });
   }

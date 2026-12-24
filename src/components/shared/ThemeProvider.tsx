@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 
 export type FolioTheme = "dark" | "paper";
 
@@ -10,29 +10,54 @@ interface ThemeContextValue {
   setTheme: (t: FolioTheme) => void;
 }
 
+const THEME_STORAGE_KEY = "folio-theme";
+const THEME_CHANGE_EVENT = "folio-theme-change";
+
 const ThemeContext = createContext<ThemeContextValue>({
   theme: "dark",
   toggleTheme: () => {},
   setTheme: () => {},
 });
 
+function applyThemeToDocument(t: FolioTheme) {
+  const root = document.documentElement;
+  root.setAttribute("data-theme", t);
+  root.classList.toggle("dark", t === "dark");
+  root.style.colorScheme = t === "dark" ? "dark" : "light";
+}
+
+function subscribeTheme(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener(THEME_CHANGE_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener(THEME_CHANGE_EVENT, onStoreChange);
+  };
+}
+
+function getClientThemeSnapshot(): FolioTheme {
+  return window.localStorage.getItem(THEME_STORAGE_KEY) === "paper" ? "paper" : "dark";
+}
+
+function getServerThemeSnapshot(): FolioTheme {
+  return "dark";
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<FolioTheme>("dark");
+  const theme = useSyncExternalStore(
+    subscribeTheme,
+    getClientThemeSnapshot,
+    getServerThemeSnapshot,
+  );
 
   useEffect(() => {
-    const saved = window.localStorage.getItem("folio-theme");
-    if (saved === "paper" || saved === "dark") {
-      setThemeState(saved);
-      document.documentElement.setAttribute("data-theme", saved);
-    } else {
-      document.documentElement.setAttribute("data-theme", "dark");
-    }
-  }, []);
+    applyThemeToDocument(theme);
+  }, [theme]);
 
   const setTheme = (t: FolioTheme) => {
-    setThemeState(t);
-    window.localStorage.setItem("folio-theme", t);
-    document.documentElement.setAttribute("data-theme", t);
+    window.localStorage.setItem(THEME_STORAGE_KEY, t);
+    applyThemeToDocument(t);
+    window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
   };
 
   const toggleTheme = () => {

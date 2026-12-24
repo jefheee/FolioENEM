@@ -101,18 +101,24 @@ export function FormulasCatalog({ formulas }: { formulas: FormulaItem[] }) {
           >
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-secondary text-muted-foreground">
+                <span className="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-secondary text-secondary-foreground border border-border/60">
                   {f.discipline} · {f.topic}
                 </span>
               </div>
-              <h3 className="font-serif text-lg font-medium">{f.title}</h3>
-              <div className="border border-border rounded-md bg-background/60 px-3 py-2 text-center">
+              <h3 className="font-serif text-lg font-medium text-foreground">{f.title}</h3>
+              <div className="border border-border rounded-md bg-secondary/40 px-3 py-2 text-center text-foreground">
                 <KatexBlock latex={f.latex} />
               </div>
               {f.when_to_use && (
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   <strong className="text-foreground">Quando usar: </strong>
                   {f.when_to_use}
+                </p>
+              )}
+              {f.common_trap && (
+                <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-2.5 py-1.5 leading-relaxed">
+                  <strong className="font-medium">Pegadinha comum: </strong>
+                  {f.common_trap}
                 </p>
               )}
             </div>

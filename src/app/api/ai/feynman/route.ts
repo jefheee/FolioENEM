@@ -1,14 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { generateStructuredJson, sanitizeUserPromptInput } from "@/lib/ai/gemini";
+import { generateStructuredJson, isAiEnabled, sanitizeUserPromptInput } from "@/lib/ai/gemini";
 import { checkAndRecordAiUsage } from "@/lib/ai/rate-limit";
 
-const RequestSchema = z.object({
-  answerId: z.string().uuid().optional(),
-  questionId: z.string().uuid(),
-  note: z.string().trim().min(10).max(2000),
-}).strict();
+const RequestSchema = z
+  .object({
+    answerId: z.string().uuid().optional(),
+    questionId: z.string().uuid(),
+    note: z.string().trim().min(10).max(2000),
+  })
+  .strict();
 
 const FeynmanSchema = z.object({
   clareza: z.enum(["Alta", "Média", "Baixa"]),
@@ -37,6 +39,14 @@ export async function POST(request: Request) {
 
     if (!user) {
       return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+    }
+
+    if (!isAiEnabled()) {
+      return NextResponse.json({
+        aiAvailable: false,
+        message:
+          "IA opcional não configurada neste ambiente. Você pode continuar salvando sua explicação Feynman normalmente para revisão.",
+      });
     }
 
     const body = await request.json();
@@ -94,11 +104,10 @@ ${safeNote}
         .eq("user_id", user.id);
     }
 
-    return NextResponse.json({ feedback });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Erro interno.";
+    return NextResponse.json({ aiAvailable: true, feedback });
+  } catch {
     return NextResponse.json(
-      { error: message.includes("GEMINI_API_KEY") ? message : "Erro ao validar explicação." },
+      { error: "Não foi possível validar a explicação agora." },
       { status: 500 },
     );
   }

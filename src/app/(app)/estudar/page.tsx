@@ -1,5 +1,15 @@
+import { isAiEnabled } from "@/lib/ai/gemini";
 import { requireUser } from "@/lib/supabase/require-user";
 import { StudyWorkspace, type StudyQuestion } from "@/components/study/StudyWorkspace";
+
+function shuffleQuestions<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
 
 export default async function EstudarPage({
   searchParams,
@@ -16,6 +26,7 @@ export default async function EstudarPage({
 }) {
   const params = await searchParams;
   const { supabase, user, profile } = await requireUser();
+  const aiEnabled = isAiEnabled();
 
   const area = params.area ?? "";
   const year = params.year ?? "";
@@ -86,11 +97,18 @@ export default async function EstudarPage({
   if (sort === "recent") {
     mapped = mapped.sort((a, b) => b.exam_year - a.exam_year || a.number - b.number);
   } else if (sort === "random") {
-    for (let i = mapped.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [mapped[i], mapped[j]] = [mapped[j], mapped[i]];
-    }
+    mapped = shuffleQuestions(mapped);
   }
+
+  const mappedIds = mapped.map((m) => m.id);
+  const { data: cachedRows } = mappedIds.length
+    ? await supabase
+        .from("question_explanations_cache")
+        .select("question_id")
+        .in("question_id", mappedIds)
+    : { data: [] };
+
+  const cachedExplanationIds = (cachedRows ?? []).map((r) => r.question_id);
 
   const answeredIds: string[] = [];
   const wrongIds: string[] = [];
@@ -117,6 +135,8 @@ export default async function EstudarPage({
       wrongIds={wrongIds}
       guessedIds={guessedIds}
       favoriteIds={favoriteIds}
+      cachedExplanationIds={cachedExplanationIds}
+      aiEnabled={aiEnabled}
     />
   );
 }

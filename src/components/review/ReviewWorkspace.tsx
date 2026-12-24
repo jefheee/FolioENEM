@@ -2,16 +2,19 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Check, Plus, Repeat } from "lucide-react";
+import { BookMarked, Check, Plus, Repeat } from "lucide-react";
 import { addFlashcardToQueue, rateReviewItem } from "@/app/actions/review";
 import { MarkdownMath } from "@/components/shared/MarkdownMath";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 
 export interface ReviewItem {
   id: string;
   interval_days: number;
   repetitions: number;
+  feynman_note?: string | null;
+  error_reason?: string | null;
   question?: {
     id: string;
     number: number;
@@ -101,7 +104,7 @@ export function ReviewWorkspace({
 
   return (
     <Tabs defaultValue="fila" className="space-y-6">
-      <TabsList>
+      <TabsList className="flex-wrap h-auto">
         <TabsTrigger value="fila">
           Fila de Revisão ({queue.length})
         </TabsTrigger>
@@ -117,7 +120,7 @@ export function ReviewWorkspace({
         {!current ? (
           <div className="border border-border rounded-lg p-10 bg-card text-center space-y-3">
             <Repeat className="w-6 h-6 text-primary mx-auto" />
-            <h2 className="font-serif text-xl font-medium">
+            <h2 className="font-serif text-xl font-medium text-foreground">
               Nenhum item pendente para hoje
             </h2>
             <p className="text-sm text-muted-foreground max-w-md mx-auto">
@@ -130,17 +133,24 @@ export function ReviewWorkspace({
           </div>
         ) : (
           <div className="max-w-3xl border border-border rounded-lg p-6 bg-card space-y-5">
-            <div className="flex items-center justify-between border-b border-border pb-3 text-xs font-mono text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-xs font-mono text-muted-foreground">
               <span>
                 {current.flashcard
                   ? `Flashcard · ${current.flashcard.discipline} · ${current.flashcard.topic}`
                   : `Questão ${current.question?.number} · ${current.question?.discipline} · ${current.question?.topic}`}
               </span>
-              <span>Repetições: {current.repetitions}</span>
+              <div className="flex items-center gap-2">
+                {current.error_reason && (
+                  <span className="px-2 py-0.5 rounded bg-secondary text-secondary-foreground border border-border">
+                    {REASON_LABELS[current.error_reason] ?? current.error_reason}
+                  </span>
+                )}
+                <span>Repetições: {current.repetitions}</span>
+              </div>
             </div>
 
             {current.flashcard ? (
-              <div className="space-y-4">
+              <div className="space-y-4 exam-reading-prose">
                 <MarkdownMath content={current.flashcard.front_md} />
                 {revealed && (
                   <div className="border-t border-border pt-4">
@@ -152,22 +162,36 @@ export function ReviewWorkspace({
                 )}
               </div>
             ) : current.question ? (
-              <div className="space-y-4">
+              <div className="space-y-4 exam-reading-prose">
                 <MarkdownMath content={current.question.context_md} />
-                <div className="font-medium">
+                <div className="font-medium text-foreground">
                   <MarkdownMath content={current.question.statement_md} />
                 </div>
                 {revealed && (
-                  <div className="border-t border-border pt-4 flex items-center justify-between">
-                    <span className="font-mono text-sm text-primary">
-                      Gabarito oficial: {current.question.correct_option ?? "-"}
-                    </span>
-                    <Link
-                      href={`/estudar?area=${current.question.area}`}
-                      className="text-xs text-muted-foreground hover:text-foreground underline"
-                    >
-                      Abrir no Estudo Livre
-                    </Link>
+                  <div className="border-t border-border pt-4 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-sm font-semibold text-primary">
+                        Gabarito oficial: {current.question.correct_option ?? "-"}
+                      </span>
+                      <Link
+                        href={`/estudar?area=${encodeURIComponent(current.question.area)}&topic=${encodeURIComponent(current.question.topic)}`}
+                        className="text-xs text-muted-foreground hover:text-foreground underline"
+                      >
+                        Abrir assunto no Estudo Livre
+                      </Link>
+                    </div>
+
+                    {current.feynman_note && (
+                      <div className="rounded-md border border-primary/35 bg-primary/10 p-4 space-y-1.5">
+                        <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-primary font-semibold">
+                          <BookMarked className="w-3.5 h-3.5" />
+                          Sua Nota Feynman salva nesta questão
+                        </div>
+                        <p className="text-sm text-foreground leading-relaxed whitespace-pre-line">
+                          {current.feynman_note}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -179,7 +203,7 @@ export function ReviewWorkspace({
                   Mostrar resposta
                 </Button>
               ) : (
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {(
                     [
                       { id: "again", label: "Errei", sub: "1 dia" },
@@ -197,7 +221,7 @@ export function ReviewWorkspace({
                       className="flex flex-col h-auto py-2"
                     >
                       <span className="text-xs font-medium">{btn.label}</span>
-                      <span className="text-[10px] opacity-75">{btn.sub}</span>
+                      <span className="text-[10px] opacity-80">{btn.sub}</span>
                     </Button>
                   ))}
                 </div>
@@ -212,9 +236,12 @@ export function ReviewWorkspace({
           <button
             type="button"
             onClick={() => setReasonFilter("")}
-            className={`px-3 py-1 rounded text-xs border ${
-              reasonFilter === "" ? "border-primary bg-primary/15" : "border-border text-muted-foreground"
-            }`}
+            className={cn(
+              "px-3 py-1 rounded text-xs border transition-colors",
+              reasonFilter === ""
+                ? "border-primary bg-primary/15 text-foreground font-medium"
+                : "border-border text-muted-foreground hover:text-foreground",
+            )}
           >
             Todos
           </button>
@@ -223,9 +250,12 @@ export function ReviewWorkspace({
               key={k}
               type="button"
               onClick={() => setReasonFilter(k)}
-              className={`px-3 py-1 rounded text-xs border ${
-                reasonFilter === k ? "border-primary bg-primary/15" : "border-border text-muted-foreground"
-              }`}
+              className={cn(
+                "px-3 py-1 rounded text-xs border transition-colors",
+                reasonFilter === k
+                  ? "border-primary bg-primary/15 text-foreground font-medium"
+                  : "border-border text-muted-foreground hover:text-foreground",
+              )}
             >
               {label}
             </button>
@@ -247,24 +277,27 @@ export function ReviewWorkspace({
                   <span className="text-muted-foreground">
                     {e.question?.area} · {e.question?.discipline} · {e.question?.topic}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {e.error_reason && (
-                      <span className="px-2 py-0.5 rounded bg-secondary">
+                      <span className="px-2 py-0.5 rounded bg-secondary text-secondary-foreground border border-border">
                         {REASON_LABELS[e.error_reason] ?? e.error_reason}
                       </span>
                     )}
-                    <span className="text-destructive">
+                    <span className="text-destructive font-medium">
                       Marcou {e.selected_option} · Gabarito {e.question?.correct_option ?? "-"}
                     </span>
                   </div>
                 </div>
                 {e.question?.statement_md && (
-                  <p className="text-sm line-clamp-2">{e.question.statement_md}</p>
+                  <p className="text-sm text-foreground line-clamp-2">{e.question.statement_md}</p>
                 )}
                 {e.feynman_note && (
-                  <p className="text-xs text-muted-foreground border-l-2 border-primary/50 pl-3">
-                    <strong>Nota Feynman:</strong> {e.feynman_note}
-                  </p>
+                  <div className="text-xs text-foreground/90 bg-secondary/60 border-l-2 border-primary px-3 py-2 rounded-r">
+                    <strong className="text-primary font-mono uppercase text-[10px] tracking-wider block mb-0.5">
+                      Nota Feynman
+                    </strong>
+                    <span className="whitespace-pre-line">{e.feynman_note}</span>
+                  </div>
                 )}
               </div>
             ))
@@ -284,11 +317,11 @@ export function ReviewWorkspace({
                 key={fc.id}
                 className="border border-border rounded-lg p-4 bg-card flex items-start justify-between gap-3"
               >
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <span className="font-mono text-[10px] uppercase text-muted-foreground">
                     {fc.area} · {fc.discipline} · {fc.topic}
                   </span>
-                  <p className="text-sm line-clamp-3">{fc.front_md}</p>
+                  <p className="text-sm text-foreground line-clamp-3">{fc.front_md}</p>
                 </div>
                 <Button
                   type="button"

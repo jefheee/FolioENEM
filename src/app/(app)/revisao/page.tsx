@@ -15,7 +15,7 @@ export default async function RevisaoPage() {
       supabase
         .from("review_queue")
         .select(
-          "id, interval_days, repetitions, questions(id, number, area, discipline, topic, context_md, statement_md, correct_option), flashcards(id, area, discipline, topic, front_md, back_md)",
+          "id, interval_days, repetitions, question_id, questions(id, number, area, discipline, topic, context_md, statement_md, correct_option), flashcards(id, area, discipline, topic, front_md, back_md)",
         )
         .eq("user_id", user.id)
         .lte("next_review_at", nowIso)
@@ -37,13 +37,62 @@ export default async function RevisaoPage() {
         .limit(40),
     ]);
 
-  const dueItems: ReviewItem[] = (dueRows ?? []).map((r) => ({
-    id: r.id,
-    interval_days: r.interval_days,
-    repetitions: r.repetitions,
-    question: Array.isArray(r.questions) ? r.questions[0] : r.questions,
-    flashcard: Array.isArray(r.flashcards) ? r.flashcards[0] : r.flashcards,
-  }));
+  const dueQuestionIds = Array.from(
+    new Set(
+      (dueRows ?? [])
+        .map((r) => {
+          const q = Array.isArray(r.questions) ? r.questions[0] : r.questions;
+          return q?.id ?? r.question_id ?? null;
+        })
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+
+  const feynmanByQuestionId = new Map<
+    string,
+    { feynman_note: string | null; error_reason: string | null }
+  >();
+
+  if (dueQuestionIds.length > 0) {
+    const { data: noteRows } = await supabase
+      .from("user_answers")
+      .select("question_id, feynman_note, error_reason, answered_at")
+      .eq("user_id", user.id)
+      .in("question_id", dueQuestionIds)
+      .order("answered_at", { ascending: false });
+
+    for (const row of noteRows ?? []) {
+      const existing = feynmanByQuestionId.get(row.question_id);
+      if (!existing) {
+        feynmanByQuestionId.set(row.question_id, {
+          feynman_note: row.feynman_note || null,
+          error_reason: row.error_reason || null,
+        });
+      } else {
+        if (!existing.feynman_note && row.feynman_note) {
+          existing.feynman_note = row.feynman_note;
+        }
+        if (!existing.error_reason && row.error_reason) {
+          existing.error_reason = row.error_reason;
+        }
+      }
+    }
+  }
+
+  const dueItems: ReviewItem[] = (dueRows ?? []).map((r) => {
+    const q = Array.isArray(r.questions) ? r.questions[0] : r.questions;
+    const fc = Array.isArray(r.flashcards) ? r.flashcards[0] : r.flashcards;
+    const noteInfo = q?.id ? feynmanByQuestionId.get(q.id) : undefined;
+    return {
+      id: r.id,
+      interval_days: r.interval_days,
+      repetitions: r.repetitions,
+      question: q ?? null,
+      flashcard: fc ?? null,
+      feynman_note: noteInfo?.feynman_note ?? null,
+      error_reason: noteInfo?.error_reason ?? null,
+    };
+  });
 
   const errorEntries: ErrorEntry[] = (errRows ?? []).map((e) => ({
     id: e.id,
@@ -63,7 +112,7 @@ export default async function RevisaoPage() {
           Repetição Espaçada (SM-2)
         </p>
         <h1 className="font-serif text-3xl font-medium">
-          Revisão Diária & Caderno de Erros
+          Revisão Diária &amp; Caderno de Erros
         </h1>
       </div>
 

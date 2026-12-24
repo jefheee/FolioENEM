@@ -97,6 +97,7 @@ export async function updateErrorReason(input: z.infer<typeof ErrorReasonSchema>
 }
 
 export async function toggleFavorite(answerId: string, nextValue: boolean) {
+  const validId = z.string().uuid().parse(answerId);
   const supabase = await createClient();
   const {
     data: { user },
@@ -105,8 +106,8 @@ export async function toggleFavorite(answerId: string, nextValue: boolean) {
 
   const { error } = await supabase
     .from("user_answers")
-    .update({ is_favorite: nextValue })
-    .eq("id", answerId)
+    .update({ is_favorite: Boolean(nextValue) })
+    .eq("id", validId)
     .eq("user_id", user.id);
 
   if (error) throw new Error(error.message);
@@ -114,6 +115,7 @@ export async function toggleFavorite(answerId: string, nextValue: boolean) {
 }
 
 export async function saveFeynmanNote(answerId: string, note: string) {
+  const validId = z.string().uuid().parse(answerId);
   const supabase = await createClient();
   const {
     data: { user },
@@ -124,11 +126,12 @@ export async function saveFeynmanNote(answerId: string, note: string) {
   const { error } = await supabase
     .from("user_answers")
     .update({ feynman_note: clean })
-    .eq("id", answerId)
+    .eq("id", validId)
     .eq("user_id", user.id);
 
   if (error) throw new Error(error.message);
-  return { ok: true };
+  revalidatePath("/revisao");
+  return { ok: true, savedNote: clean };
 }
 
 const FlashcardSchema = z.object({
@@ -172,4 +175,122 @@ export async function createFlashcardFromQuestion(input: z.infer<typeof Flashcar
 
   revalidatePath("/revisao");
   return { flashcardId: card.id };
+}
+
+const QuestionStudySupportSchema = z.object({
+  area: z.enum(["LC", "CH", "CN", "MT"]),
+  discipline: z.string().trim().max(120).optional().nullable(),
+  topic: z.string().trim().max(160).optional().nullable(),
+});
+
+export interface StudySupportFormula {
+  id: string;
+  area: string;
+  discipline: string;
+  topic: string;
+  title: string;
+  latex: string;
+  variables_json: Array<{ symbol: string; meaning: string; unit?: string }>;
+  when_to_use: string;
+  common_trap: string;
+}
+
+export interface StudySupportFlashcard {
+  id: string;
+  area: string;
+  discipline: string;
+  topic: string;
+  front_md: string;
+  back_md: string;
+  user_id: string | null;
+}
+
+function normalizeForMatch(value: string | null | undefined): string {
+  return (value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function scoreSupportMatch(
+  item: { discipline?: string | null; topic?: string | null },
+  targetDiscipline: string,
+  targetTopic: string,
+): number {
+  const itemDisc = normalizeForMatch(item.discipline);
+  const itemTopic = normalizeForMatch(item.topic);
+  let score = 0;
+
+  if (targetTopic && targetTopic !== "geral" && itemTopic) {
+    if (itemTopic === targetTopic) score += 12;
+    else if (itemTopic.includes(targetTopic) || targetTopic.includes(itemTopic)) score += 8;
+  }
+
+  if (targetDiscipline && itemDisc) {
+    if (itemDisc === targetDiscipline) score += 6;
+    else if (itemDisc.includes(targetDiscipline) || targetDiscipline.includes(itemDisc)) score += 4;
+  }
+
+  return score;
+}
+
+/**
+ * Busca apoio imediato do acervo (até 3 fórmulas + até 3 flashcards) para uma questão,
+ * 100% sem IA, priorizando disciplina/tópico com fallback para a mesma área.
+ */
+export async function getQuestionStudySupport(
+  input: z.infer<typeof QuestionStudySupportSchema>,
+): Promise<{
+  formulas: StudySupportFormula[];
+  flashcards: StudySupportFlashcard[];
+}> {
+  const parsed = QuestionStudySupportSchema.parse(input);
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Não autenticado.");
+
+  const targetDisc = normalizeForMatch(parsed.discipline);
+  const targetTopic = normalizeForMatch(parsed.topic);
+
+  const [{ data: formulaRows }, { data: flashcardRows }] = await Promise.all([
+    supabase
+      .from("formulas")
+      .select("id, area, discipline, topic, title, latex, variables_json, when_to_use, common_trap")
+      .eq("area", parsed.area)
+      .limit(80),
+    supabase
+      .from("flashcards")
+      .select("id, area, discipline, topic, front_md, back_md, user_id")
+      .eq("area", parsed.area)
+      .or(`user_id.is.null,user_id.eq.${user.id}`)
+      .limit(120),
+  ]);
+
+  const rankedFormulas = ((formulaRows ?? []) as StudySupportFormula[])
+    .map((f) => ({
+      item: f,
+      score: scoreSupportMatch(f, targetDisc, targetTopic),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((x) => x.item);
+
+  const rankedFlashcards = ((flashcardRows ?? []) as StudySupportFlashcard[])
+    .map((c) => ({
+      item: c,
+      score:
+        scoreSupportMatch(c, targetDisc, targetTopic) +
+        (c.user_id === user.id ? 1 : 0),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((x) => x.item);
+
+  return {
+    formulas: rankedFormulas,
+    flashcards: rankedFlashcards,
+  };
 }

@@ -1,11 +1,12 @@
 import { createClient } from "@/lib/supabase/server";
 
-export type AiEndpoint = "explain" | "feynman" | "grade_essay";
+export type AiEndpoint = "explain" | "feynman" | "grade_essay" | "transcribe_essay";
 
 const HOURLY_LIMITS: Record<AiEndpoint, number> = {
   explain: 40,
   feynman: 25,
   grade_essay: 12,
+  transcribe_essay: 15,
 };
 
 /**

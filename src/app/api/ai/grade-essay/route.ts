@@ -1,18 +1,20 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { generateStructuredJson, sanitizeUserPromptInput } from "@/lib/ai/gemini";
+import { generateStructuredJson, isAiEnabled, sanitizeUserPromptInput } from "@/lib/ai/gemini";
 import { checkAndRecordAiUsage } from "@/lib/ai/rate-limit";
 import { ESSAY_GRADE_JSON_SCHEMA, ESSAY_GRADER_SYSTEM_PROMPT } from "@/lib/ai/essay-rubric";
 
-const RequestSchema = z.object({
-  essayId: z.string().uuid().optional(),
-  simulationId: z.string().uuid().optional(),
-  examYear: z.number().int().min(2009).max(2030).optional().nullable(),
-  themeTitle: z.string().trim().min(3).max(400),
-  text: z.string().trim().min(20).max(8000),
-  lineCount: z.number().int().min(1).max(60),
-}).strict();
+const RequestSchema = z
+  .object({
+    essayId: z.string().uuid().optional(),
+    simulationId: z.string().uuid().optional(),
+    examYear: z.number().int().min(2009).max(2030).optional().nullable(),
+    themeTitle: z.string().trim().min(3).max(400),
+    text: z.string().trim().min(20).max(8000),
+    lineCount: z.number().int().min(1).max(60),
+  })
+  .strict();
 
 const ScoreLevel = z.union([
   z.literal(0),
@@ -83,6 +85,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
     }
 
+    if (!isAiEnabled()) {
+      return NextResponse.json({
+        aiAvailable: false,
+        message:
+          "Corretor IA opcional não configurado neste ambiente. Utilize a Autoavaliação Guiada (Cartilha INEP 2025) para corrigir e acompanhar sua redação sem IA.",
+      });
+    }
+
     const body = await request.json();
     const parsed = RequestSchema.safeParse(body);
     if (!parsed.success) {
@@ -127,6 +137,7 @@ ${safeText}
       final_text: safeText,
       line_count: lineCount,
       status: "graded" as const,
+      evaluation_mode: "ai" as const,
       total_score: totalScore,
       c1_score: grade.c1.score,
       c2_score: grade.c2.score,
@@ -155,15 +166,15 @@ ${safeText}
     }
 
     return NextResponse.json({
+      aiAvailable: true,
       essayId: savedId,
       totalScore,
       grade,
       modelVersion: modelUsed,
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Erro interno.";
+  } catch {
     return NextResponse.json(
-      { error: message.includes("GEMINI_API_KEY") ? message : "Não foi possível corrigir a redação agora." },
+      { error: "Não foi possível corrigir a redação agora." },
       { status: 500 },
     );
   }

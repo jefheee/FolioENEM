@@ -1,3 +1,4 @@
+import { isAiEnabled } from "@/lib/ai/gemini";
 import { requireUser } from "@/lib/supabase/require-user";
 import {
   EssayStudio,
@@ -8,6 +9,7 @@ import {
 
 export default async function RedacaoPage() {
   const { supabase, user } = await requireUser();
+  const aiEnabled = isAiEnabled();
 
   const [{ data: themes }, { data: refs }, { data: saved }] = await Promise.all([
     supabase
@@ -32,7 +34,7 @@ export default async function RedacaoPage() {
         <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
           Cartilha INEP 2025 · Competências C1–C5
         </p>
-        <h1 className="font-serif text-3xl font-medium">
+        <h1 className="font-serif text-3xl font-medium text-foreground">
           Laboratório de Redação
         </h1>
       </div>
@@ -41,6 +43,7 @@ export default async function RedacaoPage() {
         themes={(themes ?? []) as EssayThemeRow[]}
         referenceEssays={(refs ?? []) as ReferenceEssayRow[]}
         savedEssays={(saved ?? []) as SavedEssayRow[]}
+        aiEnabled={aiEnabled}
       />
     </div>
   );

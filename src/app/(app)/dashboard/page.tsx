@@ -1,16 +1,45 @@
 import Link from "next/link";
-import { ArrowRight, BookOpen, Flame, PenTool, Repeat, Target } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  Flame,
+  History,
+  PenTool,
+  Repeat,
+  SlidersHorizontal,
+  Target,
+  TrendingUp,
+} from "lucide-react";
 import { requireUser } from "@/lib/supabase/require-user";
-import { computePriorityRadar } from "@/lib/pedagogy/mastery";
+import {
+  computeDynamicPriorityRadar,
+  computePersonalizationSummary,
+  type ExamHistoryRow,
+  type ProfilePersonalization,
+} from "@/lib/pedagogy/personalization";
 import { AREA_LABELS, type EnemArea } from "@/lib/pedagogy/taxonomy";
 import { MasteryChart, type AreaStat } from "@/components/dashboard/MasteryChart";
+import { OnboardingBanner } from "@/components/dashboard/OnboardingBanner";
 import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+const SOURCE_LABELS: Record<
+  "historico" | "diagnostico" | "autoavaliacao" | "padrao",
+  string
+> = {
+  historico: "Calibrado pelo seu Histórico ENEM",
+  diagnostico: "Calibrado pelo Mini-Simulado Diagnóstico",
+  autoavaliacao: "Calibrado pela sua Autoavaliação",
+  padrao: "Modo Padrão (Incidência INEP)",
+};
 
 export default async function DashboardPage() {
   const { supabase, user, profile } = await requireUser();
-  const nowIso = new Date().toISOString();
-  const sevenDaysAgo = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000);
-  sevenDaysAgo.setHours(0, 0, 0, 0);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const nowMs = now.getTime();
 
   const [
     { data: answers },
@@ -18,6 +47,8 @@ export default async function DashboardPage() {
     { count: gradedEssaysCount },
     { data: activeSim },
     { data: recentEssays },
+    { data: examHistory },
+    { data: completedSims },
   ] = await Promise.all([
     supabase
       .from("user_answers")
@@ -47,10 +78,24 @@ export default async function DashboardPage() {
       .maybeSingle(),
     supabase
       .from("essays")
-      .select("total_score")
+      .select(
+        "total_score, c1_score, c2_score, c3_score, c4_score, c5_score, evaluation_mode, created_at",
+      )
       .eq("user_id", user.id)
       .eq("status", "graded")
       .order("created_at", { ascending: false })
+      .limit(5),
+    supabase
+      .from("user_exam_history")
+      .select("*")
+      .eq("user_id", user.id)
+      .order("year", { ascending: false }),
+    supabase
+      .from("simulations")
+      .select("id, mode, raw_score, estimated_tri_score, finished_at, exams(title)")
+      .eq("user_id", user.id)
+      .eq("status", "completed")
+      .order("finished_at", { ascending: false })
       .limit(5),
   ]);
 
@@ -63,7 +108,7 @@ export default async function DashboardPage() {
   // Weekly consistency (7 days)
   const dayBuckets: { label: string; count: number }[] = [];
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
+    const d = new Date(nowMs - i * 24 * 60 * 60 * 1000);
     const key = d.toISOString().slice(0, 10);
     const label = d.toLocaleDateString("pt-BR", { weekday: "short" }).slice(0, 3);
     const count = list.filter((a) => a.answered_at?.slice(0, 10) === key).length;
@@ -81,7 +126,14 @@ export default async function DashboardPage() {
   };
   const topicMap = new Map<
     string,
-    { area: string; discipline: string; topic: string; weight: number; total: number; correct: number }
+    {
+      area: string;
+      discipline: string;
+      topic: string;
+      weight: number;
+      total: number;
+      correct: number;
+    }
   >();
 
   for (const row of list) {
@@ -118,7 +170,27 @@ export default async function DashboardPage() {
         : 0,
   }));
 
-  const radarItems = computePriorityRadar(
+  const hasCompletedDiagnostic = (completedSims ?? []).some(
+    (s) => s.mode === "diagnostico",
+  );
+
+  const historyRows = (examHistory ?? []) as ExamHistoryRow[];
+  const profilePersonalization = (profile ?? null) as ProfilePersonalization | null;
+
+  const personalization = computePersonalizationSummary({
+    profile: profilePersonalization,
+    history: historyRows,
+    areaStats: {
+      LC: { answered: areaAcc.LC.total, correct: areaAcc.LC.correct },
+      CH: { answered: areaAcc.CH.total, correct: areaAcc.CH.correct },
+      CN: { answered: areaAcc.CN.total, correct: areaAcc.CN.correct },
+      MT: { answered: areaAcc.MT.total, correct: areaAcc.MT.correct },
+    },
+    recentEssays: recentEssays ?? [],
+    hasCompletedDiagnostic,
+  });
+
+  const radarItems = computeDynamicPriorityRadar(
     Array.from(topicMap.values()).map((t) => ({
       area: t.area,
       discipline: t.discipline,
@@ -127,6 +199,7 @@ export default async function DashboardPage() {
       answered: t.total,
       accuracyPct: t.total > 0 ? Math.round((t.correct / t.total) * 100) : 0,
     })),
+    personalization.priorityBoostByArea,
   ).slice(0, 6);
 
   const avgEssay =
@@ -137,21 +210,45 @@ export default async function DashboardPage() {
         )
       : null;
 
+  const latestHistory = personalization.latestHistory;
+  const targetEssay = profilePersonalization?.target_score_essay ?? null;
+  const latestEssayBaseline =
+    latestHistory?.essay_score != null
+      ? Number(latestHistory.essay_score)
+      : avgEssay;
+
+  const weakEssayAlerts = personalization.essayAlerts.filter(
+    (a) => a.score < 160,
+  );
+  const showOnboardingBanner = profile?.onboarding_completed === false;
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      {showOnboardingBanner && <OnboardingBanner />}
+
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border pb-6">
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
             Painel de Preparação · ENEM {profile?.target_exam_year ?? 2027}
           </p>
-          <h1 className="font-serif text-3xl font-medium">
+          <h1 className="font-serif text-3xl font-medium text-foreground">
             Olá, {profile?.full_name?.split(" ")[0] ?? "Estudante"}
           </h1>
-          {profile?.target_course && (
-            <p className="text-xs text-muted-foreground">
-              Meta: {profile.target_course}
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {profile?.target_course && (
+              <span>
+                Meta: <strong className="text-foreground">{profile.target_course}</strong>
+              </span>
+            )}
+            {profilePersonalization?.weekly_study_hours ? (
+              <span className="font-mono">
+                {profilePersonalization.weekly_study_hours}h/semana
+              </span>
+            ) : null}
+            <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-secondary text-secondary-foreground border border-border">
+              {SOURCE_LABELS[personalization.source]}
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -172,6 +269,20 @@ export default async function DashboardPage() {
         </div>
       </div>
 
+      {/* Weekly Focus Headline */}
+      <div className="border border-border rounded-lg px-4 py-3 bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div className="flex items-start sm:items-center gap-2 text-foreground">
+          <TrendingUp className="w-4 h-4 text-primary shrink-0 mt-0.5 sm:mt-0" />
+          <span>{personalization.weeklyFocusHeadline}</span>
+        </div>
+        <Link
+          href="/historico"
+          className="font-mono text-[11px] text-primary hover:underline shrink-0"
+        >
+          Atualizar histórico →
+        </Link>
+      </div>
+
       {/* KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="border border-border rounded-lg p-4 bg-card space-y-1">
@@ -179,7 +290,7 @@ export default async function DashboardPage() {
             <span>Meta de hoje</span>
             <Target className="w-3.5 h-3.5 text-primary" />
           </div>
-          <div className="font-mono text-2xl font-semibold tabular-nums">
+          <div className="font-mono text-2xl font-semibold tabular-nums text-foreground">
             {todayCount} / {dailyGoal}
           </div>
           <div className="text-[11px] text-muted-foreground">questões resolvidas hoje</div>
@@ -190,7 +301,7 @@ export default async function DashboardPage() {
             <span>Aproveitamento geral</span>
             <BookOpen className="w-3.5 h-3.5 text-primary" />
           </div>
-          <div className="font-mono text-2xl font-semibold tabular-nums">
+          <div className="font-mono text-2xl font-semibold tabular-nums text-foreground">
             {overallAccuracy}%
           </div>
           <div className="text-[11px] text-muted-foreground">
@@ -203,7 +314,7 @@ export default async function DashboardPage() {
             <span>Fila de revisão</span>
             <Repeat className="w-3.5 h-3.5 text-primary" />
           </div>
-          <div className="font-mono text-2xl font-semibold tabular-nums">
+          <div className="font-mono text-2xl font-semibold tabular-nums text-foreground">
             {dueCount ?? 0}
           </div>
           <div className="text-[11px] text-muted-foreground">
@@ -215,18 +326,239 @@ export default async function DashboardPage() {
 
         <div className="border border-border rounded-lg p-4 bg-card space-y-1">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Redações corrigidas</span>
+            <span>Redações avaliadas</span>
             <PenTool className="w-3.5 h-3.5 text-primary" />
           </div>
-          <div className="font-mono text-2xl font-semibold tabular-nums">
+          <div className="font-mono text-2xl font-semibold tabular-nums text-foreground">
             {avgEssay !== null ? `${avgEssay} pts` : `${gradedEssaysCount ?? 0}`}
           </div>
           <div className="text-[11px] text-muted-foreground">
             {avgEssay !== null
               ? `média das últimas ${recentEssays?.length ?? 0}`
-              : "nenhuma redação enviada ainda"}
+              : "use a autoavaliação guiada em Redação"}
           </div>
         </div>
+      </div>
+
+      {/* Evolução vs. Meta + Alertas de Redação C1-C5 */}
+      <div className="grid lg:grid-cols-12 gap-6">
+        <section className="lg:col-span-7 border border-border rounded-lg p-5 bg-card space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-serif text-xl font-medium text-foreground">
+                Evolução vs. Meta por Área
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {latestHistory
+                  ? `Comparativo entre seu ENEM ${latestHistory.year}, metas do perfil e acertos no Fólio`
+                  : "Defina suas metas no Perfil ou importe seu boletim do ENEM para acompanhar a evolução"}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/historico"
+                className={buttonVariants({ variant: "outline", size: "xs" })}
+              >
+                <History className="w-3 h-3 mr-1" />
+                Histórico
+              </Link>
+              <Link
+                href="/perfil"
+                className={buttonVariants({ variant: "outline", size: "xs" })}
+              >
+                <SlidersHorizontal className="w-3 h-3 mr-1" />
+                Metas
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            {personalization.areaRecommendations.map((rec) => {
+              const hasGap = rec.gapToTarget !== null;
+              const reachedGoal = hasGap && rec.gapToTarget! <= 0;
+              return (
+                <div
+                  key={rec.area}
+                  className="border border-border rounded-md p-3.5 bg-background/60 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold text-foreground">
+                      {rec.area} · {rec.label}
+                    </span>
+                    <span
+                      className={cn(
+                        "font-mono text-[10px] px-1.5 py-0.5 rounded border",
+                        rec.priorityWeight >= 1.2
+                          ? "border-primary/50 bg-primary/15 text-primary font-semibold"
+                          : "border-border bg-secondary text-muted-foreground",
+                      )}
+                    >
+                      Prioridade ×{rec.priorityWeight.toFixed(2)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 font-mono text-xs">
+                    <div>
+                      <span className="text-muted-foreground">Último ENEM: </span>
+                      <span className="text-foreground font-semibold tabular-nums">
+                        {rec.baselineScore !== null ? rec.baselineScore.toFixed(1) : "—"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Meta: </span>
+                      <span className="text-primary font-semibold tabular-nums">
+                        {rec.targetScore !== null ? Math.round(rec.targetScore) : "—"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {hasGap && (
+                    <div
+                      className={cn(
+                        "font-mono text-[11px]",
+                        reachedGoal
+                          ? "text-emerald-700 dark:text-emerald-400"
+                          : "text-amber-800 dark:text-amber-300",
+                      )}
+                    >
+                      {reachedGoal
+                        ? "Meta alcançada no último ENEM"
+                        : `Faltam +${Math.round(rec.gapToTarget!)} pts para a meta`}
+                    </div>
+                  )}
+
+                  <p className="text-[11px] text-muted-foreground leading-snug">
+                    {rec.reason}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Redação vs Meta + Simulados recentes */}
+          <div className="border-t border-border pt-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono">
+              <span className="text-muted-foreground">
+                Redação:{" "}
+                <strong className="text-foreground">
+                  {latestEssayBaseline !== null ? `${Math.round(latestEssayBaseline)} pts` : "—"}
+                </strong>
+                {targetEssay ? (
+                  <>
+                    {" "}
+                    / Meta <strong className="text-primary">{targetEssay}</strong>
+                  </>
+                ) : null}
+              </span>
+              {completedSims && completedSims.length > 0 && (
+                <span className="text-muted-foreground">
+                  Último simulado Fólio:{" "}
+                  <strong className="text-foreground">
+                    {completedSims[0].estimated_tri_score
+                      ? `TRI ~${completedSims[0].estimated_tri_score}`
+                      : `${completedSims[0].raw_score ?? 0} acertos`}
+                  </strong>
+                </span>
+              )}
+            </div>
+            <Link href="/simulados" className="text-primary hover:underline font-medium">
+              Ver simulados →
+            </Link>
+          </div>
+        </section>
+
+        {/* Alertas de Competências de Redação C1–C5 */}
+        <section className="lg:col-span-5 border border-border rounded-lg p-5 bg-card space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-serif text-xl font-medium text-foreground">
+                Competências de Redação (C1–C5)
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Diagnóstico da Vista Pedagógica ou da sua última avaliação
+              </p>
+            </div>
+            <PenTool className="w-4 h-4 text-primary shrink-0 mt-1" />
+          </div>
+
+          {personalization.essayAlerts.length === 0 ? (
+            <div className="border border-border rounded-md p-4 bg-background/50 space-y-3 text-xs text-muted-foreground">
+              <p>
+                Nenhuma nota por competência (C1–C5) registrada ainda. Cole sua Vista
+                Pedagógica em Histórico ou faça uma Autoavaliação Guiada em Redação.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Link href="/historico" className={buttonVariants({ size: "xs", variant: "outline" })}>
+                  Importar Vista Pedagógica
+                </Link>
+                <Link href="/redacao" className={buttonVariants({ size: "xs" })}>
+                  Autoavaliação INEP 2025
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {weakEssayAlerts.length > 0 ? (
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-300" />
+                  <span>
+                    <strong>Prioridade na Redação:</strong>{" "}
+                    {weakEssayAlerts
+                      .map((a) => `${a.key.toUpperCase()} (${a.score}/200)`)
+                      .join(", ")}{" "}
+                    estão abaixo de 160 pontos.
+                  </span>
+                </div>
+              ) : (
+                <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Todas as competências avaliadas estão em 160+ pontos!</span>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {personalization.essayAlerts.map((comp) => (
+                  <div
+                    key={comp.key}
+                    className="flex items-center justify-between gap-2 border border-border rounded-md px-3 py-2 bg-background/50 text-xs"
+                  >
+                    <span className="text-foreground font-medium">{comp.label}</span>
+                    <div className="flex items-center gap-2 font-mono">
+                      <span
+                        className={cn(
+                          "px-2 py-0.5 rounded text-[10px] uppercase border",
+                          comp.status === "critico"
+                            ? "border-destructive/40 bg-destructive/10 text-destructive"
+                            : comp.status === "atencao"
+                              ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                              : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+                        )}
+                      >
+                        {comp.status === "critico"
+                          ? "Prioridade alta"
+                          : comp.status === "atencao"
+                            ? "Reforçar"
+                            : "Sólida"}
+                      </span>
+                      <span className="font-semibold tabular-nums text-foreground">
+                        {comp.score}/200
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="pt-1 flex items-center justify-between text-xs">
+                <Link href="/redacao" className="text-primary hover:underline font-medium">
+                  Praticar no Estúdio de Redação →
+                </Link>
+                <Link href="/historico" className="text-muted-foreground hover:text-foreground">
+                  Ver Vista Pedagógica
+                </Link>
+              </div>
+            </div>
+          )}
+        </section>
       </div>
 
       {/* Consistência Semanal + Gráfico por Área */}
@@ -234,11 +566,11 @@ export default async function DashboardPage() {
         <div className="lg:col-span-7 border border-border rounded-lg p-5 bg-card space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="font-serif text-xl font-medium">
+              <h2 className="font-serif text-xl font-medium text-foreground">
                 Domínio por Área do Conhecimento
               </h2>
               <p className="text-xs text-muted-foreground">
-                Taxa de acerto acumulada nas questões respondidas
+                Taxa de acerto acumulada nas questões respondidas no Fólio
               </p>
             </div>
           </div>
@@ -247,7 +579,7 @@ export default async function DashboardPage() {
             {areaStats.map((s) => (
               <div key={s.area}>
                 <div className="font-mono text-xs text-muted-foreground">{s.area}</div>
-                <div className="font-mono text-xs font-medium tabular-nums">
+                <div className="font-mono text-xs font-medium tabular-nums text-foreground">
                   {s.answered} q.
                 </div>
               </div>
@@ -258,7 +590,7 @@ export default async function DashboardPage() {
         <div className="lg:col-span-5 border border-border rounded-lg p-5 bg-card space-y-5">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="font-serif text-xl font-medium">
+              <h2 className="font-serif text-xl font-medium text-foreground">
                 Consistência Semanal
               </h2>
               <p className="text-xs text-muted-foreground">
@@ -274,15 +606,16 @@ export default async function DashboardPage() {
               return (
                 <div key={i} className="flex flex-col items-center gap-1.5">
                   <div
-                    className={`w-full h-20 rounded border flex items-end justify-center p-1.5 ${
+                    className={cn(
+                      "w-full h-20 rounded border flex items-end justify-center p-1.5",
                       hitGoal
                         ? "border-primary bg-primary/20"
                         : b.count > 0
                           ? "border-border bg-secondary"
-                          : "border-border bg-background/50"
-                    }`}
+                          : "border-border bg-background/60",
+                    )}
                   >
-                    <span className="font-mono text-xs tabular-nums font-medium">
+                    <span className="font-mono text-xs tabular-nums font-medium text-foreground">
                       {b.count}
                     </span>
                   </div>
@@ -305,15 +638,15 @@ export default async function DashboardPage() {
         </div>
       </div>
 
-      {/* Radar de Prioridades */}
+      {/* Radar de Prioridades Dinâmico */}
       <section className="border border-border rounded-lg p-5 bg-card space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h2 className="font-serif text-xl font-medium">
-              Radar de Prioridades (Incidência × Fraqueza)
+            <h2 className="font-serif text-xl font-medium text-foreground">
+              Radar de Prioridades Dinâmico (Incidência × Fraqueza × Perfil)
             </h2>
             <p className="text-xs text-muted-foreground">
-              Assuntos de alta incidência no ENEM onde seu aproveitamento pode subir mais rápido
+              Ponderado pelo seu histórico/diagnóstico/autoavaliação e taxa de acerto atual
             </p>
           </div>
           <Link href="/estudar?sort=incidence" className={buttonVariants({ variant: "outline", size: "sm" })}>
@@ -324,36 +657,48 @@ export default async function DashboardPage() {
         {radarItems.length === 0 ? (
           <div className="py-8 text-center text-sm text-muted-foreground space-y-3">
             <p>
-              Resolva algumas questões no modo Estudo Livre ou Simulado para gerar
-              seu Radar de Prioridades personalizado.
+              Resolva algumas questões no Estudo Livre ou faça o Mini-Simulado Diagnóstico
+              para gerar seu Radar de Prioridades personalizado.
             </p>
-            <Link href="/estudar" className={buttonVariants({ size: "sm" })}>
-              Resolver primeiras questões
-            </Link>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link href="/estudar" className={buttonVariants({ size: "sm" })}>
+                Resolver primeiras questões
+              </Link>
+              <Link href="/simulados" className={buttonVariants({ size: "sm", variant: "outline" })}>
+                Mini-Simulado Diagnóstico
+              </Link>
+            </div>
           </div>
         ) : (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {radarItems.map((item) => (
-              <Link
-                key={`${item.area}-${item.topic}`}
-                href={`/estudar?area=${encodeURIComponent(item.area)}&topic=${encodeURIComponent(item.topic)}`}
-                className="border border-border rounded-md p-4 bg-background/50 hover:border-primary/60 transition space-y-2"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-secondary text-muted-foreground">
-                    {item.area} · {item.discipline}
-                  </span>
-                  <span className="font-mono text-xs text-primary font-semibold">
-                    Peso {item.incidenceWeight.toFixed(1)}
-                  </span>
-                </div>
-                <div className="font-medium text-sm">{item.topic}</div>
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Acerto: {item.accuracyPct}% ({item.answered} q.)</span>
-                  <span className="text-foreground">Praticar →</span>
-                </div>
-              </Link>
-            ))}
+            {radarItems.map((item) => {
+              const areaBoost =
+                personalization.priorityBoostByArea[item.area as EnemArea] ?? 1;
+              return (
+                <Link
+                  key={`${item.area}-${item.topic}`}
+                  href={`/estudar?area=${encodeURIComponent(item.area)}&topic=${encodeURIComponent(item.topic)}`}
+                  className="border border-border rounded-md p-4 bg-background/60 hover:border-primary/60 transition space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground">
+                      {item.area} · {item.discipline}
+                    </span>
+                    <span className="font-mono text-xs text-primary font-semibold">
+                      Índice {item.priorityScore.toFixed(1)}
+                    </span>
+                  </div>
+                  <div className="font-medium text-sm text-foreground">{item.topic}</div>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>
+                      Acerto: {item.accuracyPct}% ({item.answered} q.)
+                      {areaBoost > 1.15 ? " · Área prioritária" : ""}
+                    </span>
+                    <span className="text-foreground font-medium">Praticar →</span>
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         )}
       </section>

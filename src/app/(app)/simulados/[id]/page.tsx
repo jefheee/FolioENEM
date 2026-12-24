@@ -55,6 +55,10 @@ export default async function SimuladoDetailPage({
     }));
 
   const ex = Array.isArray(sim.exams) ? sim.exams[0] : sim.exams;
+  const fallbackTitle =
+    sim.mode === "diagnostico"
+      ? "Mini-Simulado Diagnóstico (16 questões)"
+      : "Simulado Personalizado";
 
   return (
     <ExamBooklet
@@ -66,7 +70,7 @@ export default async function SimuladoDetailPage({
         remaining_seconds: sim.remaining_seconds,
         raw_score: sim.raw_score,
         estimated_tri_score: sim.estimated_tri_score,
-        exam_title: ex?.title ?? "Simulado Personalizado",
+        exam_title: ex?.title ?? fallbackTitle,
         essay_theme: ex?.essay_theme ?? null,
         state_json: stateJson,
       }}

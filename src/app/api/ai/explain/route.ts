@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { generateStructuredJson } from "@/lib/ai/gemini";
+import { generateStructuredJson, isAiEnabled } from "@/lib/ai/gemini";
 import { checkAndRecordAiUsage } from "@/lib/ai/rate-limit";
 
-const RequestSchema = z.object({
-  questionId: z.string().uuid(),
-}).strict();
+const RequestSchema = z
+  .object({
+    questionId: z.string().uuid(),
+  })
+  .strict();
 
 const ExplanationSchema = z.object({
   raio_x: z.object({
@@ -83,7 +85,7 @@ export async function POST(request: Request) {
 
     const { questionId } = parsedBody.data;
 
-    // 1. Verifica cache global no PostgreSQL primeiro (sem custo de API nem rate limit)
+    // 1. Verifica cache global no PostgreSQL primeiro (funciona mesmo sem GEMINI_API_KEY!)
     const { data: cached } = await supabase
       .from("question_explanations_cache")
       .select("explanation_json, model_version")
@@ -92,13 +94,23 @@ export async function POST(request: Request) {
 
     if (cached?.explanation_json) {
       return NextResponse.json({
+        aiAvailable: true,
         explanation: cached.explanation_json,
         modelVersion: cached.model_version,
         cached: true,
       });
     }
 
-    // 2. Rate limit fail-closed antes de chamar Gemini
+    // 2. Se não há cache e a IA não está configurada, degrada graciosamente com HTTP 200
+    if (!isAiEnabled()) {
+      return NextResponse.json({
+        aiAvailable: false,
+        message:
+          "IA opcional não configurada neste ambiente. Você pode estudar normalmente usando o gabarito, fórmulas, flashcards e o bloco Feynman.",
+      });
+    }
+
+    // 3. Rate limit fail-closed antes de chamar Gemini
     const rate = await checkAndRecordAiUsage(user.id, "explain");
     if (!rate.allowed) {
       return NextResponse.json(
@@ -107,10 +119,12 @@ export async function POST(request: Request) {
       );
     }
 
-    // 3. Busca questão oficial no banco
+    // 4. Busca questão oficial no banco
     const { data: q, error: qError } = await supabase
       .from("questions")
-      .select("id, number, area, discipline, topic, context_md, statement_md, alternatives_json, correct_option, is_annulled")
+      .select(
+        "id, number, area, discipline, topic, context_md, statement_md, alternatives_json, correct_option, is_annulled",
+      )
       .eq("id", questionId)
       .single();
 
@@ -142,7 +156,7 @@ export async function POST(request: Request) {
       zodSchema: ExplanationSchema,
     });
 
-    // 4. Salva no cache global (ON CONFLICT DO NOTHING)
+    // 5. Salva no cache global (ON CONFLICT DO NOTHING)
     await supabase.from("question_explanations_cache").upsert(
       {
         question_id: questionId,
@@ -153,14 +167,14 @@ export async function POST(request: Request) {
     );
 
     return NextResponse.json({
+      aiAvailable: true,
       explanation,
       modelVersion: modelUsed,
       cached: false,
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Erro interno.";
+  } catch {
     return NextResponse.json(
-      { error: message.includes("GEMINI_API_KEY") ? message : "Não foi possível gerar a explicação agora." },
+      { error: "Não foi possível gerar a explicação agora." },
       { status: 500 },
     );
   }
