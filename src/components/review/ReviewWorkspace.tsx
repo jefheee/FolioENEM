@@ -12,7 +12,12 @@ import {
   Repeat,
   RotateCw,
 } from "lucide-react";
-import { addFlashcardToQueue, rateReviewItem } from "@/app/actions/review";
+import {
+  addDeckBatchToQueue,
+  addFlashcardToQueue,
+  getFlashcardsByDiscipline,
+  rateReviewItem,
+} from "@/app/actions/review";
 import { useWorkspace } from "@/lib/store/workspace-store";
 import { MarkdownMath } from "@/components/shared/MarkdownMath";
 import { Button } from "@/components/ui/button";
@@ -68,6 +73,7 @@ export interface GlobalFlashcard {
   discipline: string;
   topic: string;
   front_md: string;
+  back_md?: string;
 }
 
 const REASON_LABELS: Record<string, string> = {
@@ -120,11 +126,16 @@ export function ReviewWorkspace({
   errorEntries: ErrorEntry[];
   sampleFlashcards: GlobalFlashcard[];
 }) {
-  const { navigate, removeReviewItemLocal } = useWorkspace();
+  const {
+    data: workspaceData,
+    navigate,
+    removeReviewItemLocal,
+    addReviewItemsLocal,
+  } = useWorkspace();
 
   const [view, setView] = useState<ReviewView>("fila");
   const [queue, setQueue] = useState<ReviewItem[]>(initialDue);
-  const [totalSessionCount] = useState<number>(initialDue.length);
+  const [totalSessionCount, setTotalSessionCount] = useState<number>(initialDue.length);
   const [reviewedCount, setReviewedCount] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [ratingLoading, setRatingLoading] = useState(false);
@@ -132,23 +143,134 @@ export function ReviewWorkspace({
   // Error notebook filter
   const [reasonFilter, setReasonFilter] = useState("");
 
-  // Decks by discipline (paginated, no infinite list)
-  const groupedDecks = useMemo(() => {
-    const map = new Map<string, GlobalFlashcard[]>();
+  // Decks by discipline (from get_flashcard_decks_summary RPC, fallback to sampleFlashcards)
+  const deckSummaries = useMemo(() => {
+    const rpcDecks = workspaceData.practice.flashcardDecks ?? [];
+    if (rpcDecks.length > 0) {
+      return [...rpcDecks].sort((a, b) =>
+        a.discipline.localeCompare(b.discipline, "pt-BR"),
+      );
+    }
+    const map = new Map<string, { area: string; count: number }>();
     for (const card of sampleFlashcards) {
       const disc = card.discipline || "Geral";
-      const list = map.get(disc) ?? [];
-      list.push(card);
-      map.set(disc, list);
+      const prev = map.get(disc);
+      map.set(disc, { area: card.area, count: (prev?.count ?? 0) + 1 });
     }
-    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [sampleFlashcards]);
+    return Array.from(map.entries())
+      .map(([discipline, info]) => ({
+        discipline,
+        area: info.area,
+        total_cards: info.count,
+        topics_count: 0,
+      }))
+      .sort((a, b) => a.discipline.localeCompare(b.discipline, "pt-BR"));
+  }, [workspaceData.practice.flashcardDecks, sampleFlashcards]);
 
   const [selectedDeck, setSelectedDeck] = useState<string>(
-    groupedDecks[0]?.[0] ?? "",
+    deckSummaries[0]?.discipline ?? "",
   );
+  const activeDeck = selectedDeck || deckSummaries[0]?.discipline || "";
   const [deckPage, setDeckPage] = useState(0);
-  const [addedIds, setAddedIds] = useState<Set<string>>(new Set());
+  const [deckCards, setDeckCards] = useState<GlobalFlashcard[]>([]);
+  const [deckTotal, setDeckTotal] = useState(0);
+  const [loadedDeckKey, setLoadedDeckKey] = useState<string>("");
+  const [addingCardId, setAddingCardId] = useState<string | null>(null);
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
+  const [addedIds, setAddedIds] = useState<Set<string>>(
+    () => new Set(workspaceData.practice.queuedFlashcardIds ?? []),
+  );
+
+  const queuedSet = useMemo(() => {
+    const s = new Set(workspaceData.practice.queuedFlashcardIds ?? []);
+    for (const id of addedIds) s.add(id);
+    return s;
+  }, [workspaceData.practice.queuedFlashcardIds, addedIds]);
+
+  const DECK_PAGE_SIZE = 9;
+  const currentDeckKey = `${activeDeck}:${deckPage}`;
+  const deckLoading = view === "decks" && Boolean(activeDeck) && loadedDeckKey !== currentDeckKey;
+
+  useEffect(() => {
+    if (view !== "decks" || !activeDeck) return;
+    let cancelled = false;
+    const reqKey = `${activeDeck}:${deckPage}`;
+    getFlashcardsByDiscipline(activeDeck, deckPage, DECK_PAGE_SIZE)
+      .then((res) => {
+        if (cancelled) return;
+        setDeckCards(res.cards);
+        setDeckTotal(res.total);
+        setLoadedDeckKey(reqKey);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        const fallback = sampleFlashcards.filter(
+          (c) => (c.discipline || "Geral") === activeDeck,
+        );
+        setDeckCards(
+          fallback.slice(
+            deckPage * DECK_PAGE_SIZE,
+            deckPage * DECK_PAGE_SIZE + DECK_PAGE_SIZE,
+          ),
+        );
+        setDeckTotal(fallback.length);
+        setLoadedDeckKey(reqKey);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, activeDeck, deckPage, sampleFlashcards]);
+
+  const prependToLocalQueue = useCallback((items: ReviewItem[]) => {
+    if (items.length === 0) return;
+    setQueue((prev) => {
+      const existingIds = new Set(prev.map((i) => i.id));
+      const fresh = items.filter((i) => !existingIds.has(i.id));
+      if (fresh.length === 0) return prev;
+      setTotalSessionCount((t) => t + fresh.length);
+      return [...fresh, ...prev];
+    });
+  }, []);
+
+  const handleAddSingleCard = useCallback(
+    async (cardId: string) => {
+      if (addingCardId) return;
+      setAddingCardId(cardId);
+      try {
+        const res = await addFlashcardToQueue(cardId);
+        setAddedIds((prev) => new Set(prev).add(cardId));
+        if (res?.item) {
+          addReviewItemsLocal([res.item], [cardId]);
+          prependToLocalQueue([res.item]);
+        }
+      } finally {
+        setAddingCardId(null);
+      }
+    },
+    [addingCardId, addReviewItemsLocal, prependToLocalQueue],
+  );
+
+  const handleAddDeckBatch = useCallback(async () => {
+    if (!activeDeck || batchLoading) return;
+    setBatchLoading(true);
+    setBatchFeedback(null);
+    try {
+      const res = await addDeckBatchToQueue(activeDeck, 10);
+      setAddedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of res.flashcardIds) next.add(id);
+        return next;
+      });
+      if (res.items.length > 0) {
+        addReviewItemsLocal(res.items, res.flashcardIds);
+        prependToLocalQueue(res.items);
+      }
+      setBatchFeedback(`${res.addedCount} cards na fila ✓`);
+    } finally {
+      setBatchLoading(false);
+    }
+  }, [activeDeck, batchLoading, addReviewItemsLocal, prependToLocalQueue]);
 
   const current = queue[0] ?? null;
 
@@ -215,18 +337,13 @@ export function ReviewWorkspace({
     [errorEntries, reasonFilter],
   );
 
-  const activeDeckCards = useMemo(() => {
-    const found = groupedDecks.find(([d]) => d === selectedDeck);
-    return found?.[1] ?? [];
-  }, [groupedDecks, selectedDeck]);
-
-  const DECK_PAGE_SIZE = 6;
-  const deckTotalPages = Math.max(1, Math.ceil(activeDeckCards.length / DECK_PAGE_SIZE));
-  const safeDeckPage = Math.min(deckPage, deckTotalPages - 1);
-  const pagedDeckCards = activeDeckCards.slice(
-    safeDeckPage * DECK_PAGE_SIZE,
-    safeDeckPage * DECK_PAGE_SIZE + DECK_PAGE_SIZE,
+  const activeDeckSummary = useMemo(
+    () => deckSummaries.find((d) => d.discipline === activeDeck) ?? null,
+    [deckSummaries, activeDeck],
   );
+  const effectiveDeckTotal = deckTotal || activeDeckSummary?.total_cards || 0;
+  const deckTotalPages = Math.max(1, Math.ceil(effectiveDeckTotal / DECK_PAGE_SIZE));
+  const safeDeckPage = Math.min(deckPage, deckTotalPages - 1);
 
   const progressPct =
     totalSessionCount > 0
@@ -528,88 +645,141 @@ export function ReviewWorkspace({
 
       {/* View 3: Decks por Disciplina */}
       {view === "decks" && (
-        <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-hidden">
-          {groupedDecks.length === 0 ? (
+        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+          {deckSummaries.length === 0 ? (
             <div className="rounded-xl border border-border bg-card p-10 text-center text-sm text-muted-foreground">
               Nenhum flashcard disponível no momento.
             </div>
           ) : (
             <>
-              <div className="shrink-0 flex flex-wrap gap-1.5">
-                {groupedDecks.map(([disc, cards]) => (
-                  <button
-                    key={disc}
-                    type="button"
-                    onClick={() => {
-                      setSelectedDeck(disc);
-                      setDeckPage(0);
-                    }}
-                    className={cn(
-                      "h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer",
-                      selectedDeck === disc
-                        ? "border-primary bg-primary/15 text-primary"
-                        : "border-border bg-card text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>{disc}</span>
-                    <span className="font-mono text-[10px] opacity-75">
-                      {cards.length}
-                    </span>
-                  </button>
-                ))}
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {deckSummaries.map((deck) => (
+                    <button
+                      key={deck.discipline}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDeck(deck.discipline);
+                        setDeckPage(0);
+                        setBatchFeedback(null);
+                      }}
+                      className={cn(
+                        "h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer",
+                        activeDeck === deck.discipline
+                          ? "border-primary bg-primary/15 text-primary"
+                          : "border-border/70 bg-card text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>{deck.discipline}</span>
+                      <span className="font-mono text-[10px] opacity-75">
+                        {deck.total_cards}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={!activeDeck || batchLoading || effectiveDeckTotal === 0}
+                  onClick={() => void handleAddDeckBatch()}
+                  className={cn(
+                    "shrink-0 h-8 text-xs",
+                    batchFeedback &&
+                      "border border-[#00B517]/40 bg-[#00B517]/10 text-[#00B517]",
+                  )}
+                >
+                  {batchFeedback ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{batchFeedback}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>
+                        {batchLoading
+                          ? "Adicionando..."
+                          : "Adicionar deck à fila (10 cards)"}
+                      </span>
+                    </>
+                  )}
+                </Button>
               </div>
 
-              <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 auto-rows-fr overflow-hidden">
-                {pagedDeckCards.map((card) => {
-                  const isAdded = addedIds.has(card.id);
-                  return (
-                    <div
-                      key={card.id}
-                      className="rounded-xl border border-border bg-card p-4 flex flex-col justify-between gap-3 overflow-hidden"
-                    >
-                      <div className="space-y-2 min-h-0 overflow-hidden">
-                        <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                          {card.topic}
-                        </span>
-                        <div className="text-sm text-foreground line-clamp-4">
-                          <MarkdownMath
-                            content={card.front_md}
-                            className="prose-p:my-0"
-                          />
+              <div className="flex-1 min-h-0 overflow-y-auto folio-scroll pr-1">
+                {deckLoading && deckCards.length === 0 ? (
+                  <div className="rounded-xl border border-border/70 bg-card p-8 text-center text-sm text-muted-foreground">
+                    Carregando flashcards de {activeDeck}...
+                  </div>
+                ) : deckCards.length === 0 ? (
+                  <div className="rounded-xl border border-border/70 bg-card p-8 text-center text-sm text-muted-foreground">
+                    Nenhum flashcard encontrado em {activeDeck}.
+                  </div>
+                ) : (
+                  <div
+                    className={cn(
+                      "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 items-start transition-opacity",
+                      deckLoading && "opacity-60",
+                    )}
+                  >
+                    {deckCards.map((card) => {
+                      const isAdded = queuedSet.has(card.id);
+                      const isAdding = addingCardId === card.id;
+                      return (
+                        <div
+                          key={card.id}
+                          className="rounded-xl border border-border/70 bg-card p-3.5 flex flex-col gap-2.5"
+                        >
+                          <div className="space-y-1">
+                            <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground block truncate">
+                              {card.topic}
+                            </span>
+                            <div className="text-sm text-foreground line-clamp-3 leading-snug">
+                              <MarkdownMath
+                                content={card.front_md}
+                                className="prose-p:my-0"
+                              />
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={isAdded ? "outline" : "outline"}
+                            disabled={isAdded || isAdding}
+                            onClick={() => void handleAddSingleCard(card.id)}
+                            className={cn(
+                              "w-full h-8 text-xs",
+                              isAdded &&
+                                "border-[#00B517]/40 bg-[#00B517]/10 text-[#00B517] opacity-100",
+                            )}
+                          >
+                            {isAdded ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                Na fila ✓
+                              </>
+                            ) : isAdding ? (
+                              "Adicionando..."
+                            ) : (
+                              <>
+                                <Plus className="w-3.5 h-3.5" />
+                                Adicionar à fila
+                              </>
+                            )}
+                          </Button>
                         </div>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={isAdded ? "secondary" : "outline"}
-                        disabled={isAdded}
-                        onClick={async () => {
-                          await addFlashcardToQueue(card.id);
-                          setAddedIds((prev) => new Set(prev).add(card.id));
-                        }}
-                        className="w-full shrink-0"
-                      >
-                        {isAdded ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            Na fila de revisão
-                          </>
-                        ) : (
-                          <>
-                            <Plus className="w-3.5 h-3.5" />
-                            Adicionar à fila
-                          </>
-                        )}
-                      </Button>
-                    </div>
-                  );
-                })}
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="shrink-0 flex items-center justify-between pt-1">
                 <span className="font-mono text-xs text-muted-foreground">
-                  {activeDeckCards.length} cards em {selectedDeck} · Página{" "}
+                  {effectiveDeckTotal} cards em {activeDeck} · Página{" "}
                   {safeDeckPage + 1} de {deckTotalPages}
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -617,7 +787,7 @@ export function ReviewWorkspace({
                     type="button"
                     size="icon-sm"
                     variant="outline"
-                    disabled={safeDeckPage === 0}
+                    disabled={safeDeckPage === 0 || deckLoading}
                     onClick={() => setDeckPage((p) => Math.max(0, p - 1))}
                   >
                     <ChevronLeft className="w-4 h-4" />
@@ -626,7 +796,7 @@ export function ReviewWorkspace({
                     type="button"
                     size="icon-sm"
                     variant="outline"
-                    disabled={safeDeckPage >= deckTotalPages - 1}
+                    disabled={safeDeckPage >= deckTotalPages - 1 || deckLoading}
                     onClick={() =>
                       setDeckPage((p) => Math.min(deckTotalPages - 1, p + 1))
                     }

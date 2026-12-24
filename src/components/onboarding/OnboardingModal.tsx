@@ -21,7 +21,7 @@ export function OnboardingModal() {
       >
         <DialogHeader>
           <DialogTitle className="font-heading text-xl">
-            Diagnóstico Inteligente Fólio
+            Diagnóstico Inteligente FólioENEM
           </DialogTitle>
           <DialogDescription>
             Calibre seu plano de estudos, pesos do curso-alvo e metas do ENEM em

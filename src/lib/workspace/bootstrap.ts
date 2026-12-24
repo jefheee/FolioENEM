@@ -10,11 +10,13 @@ import type { ExamRow, SimulationSummary } from "@/components/simulation/Simulad
 import type { StudyQuestion } from "@/components/study/StudyWorkspace";
 import type {
   CourseWeights,
+  FlashcardDeckSummary,
   MainBottleneck,
   QuotaProfile,
   WorkspaceBootstrapData,
   WorkspaceProfile,
   WorkspaceUserAnswerSummary,
+  WritingProfile,
 } from "@/lib/workspace/types";
 
 export async function getWorkspaceBootstrapData(
@@ -74,6 +76,8 @@ export async function getWorkspaceBootstrapData(
       rawProfile?.target_score_essay != null ? Number(rawProfile.target_score_essay) : null,
     self_assessment_json:
       (rawProfile?.self_assessment_json as WorkspaceProfile["self_assessment_json"]) ?? null,
+    writing_profile_json:
+      (rawProfile?.writing_profile_json as WritingProfile | null) ?? null,
   };
 
   const [
@@ -87,6 +91,8 @@ export async function getWorkspaceBootstrapData(
     dueRowsRes,
     errRowsRes,
     globalCardsRes,
+    flashcardDecksRes,
+    queuedFlashcardsRes,
     formulasRes,
     examsRes,
     simsRes,
@@ -118,7 +124,7 @@ export async function getWorkspaceBootstrapData(
       .eq("status", "graded"),
     supabase
       .from("simulations")
-      .select("id, mode, remaining_seconds, started_at, exams(title)")
+      .select("id, mode, remaining_seconds, started_at, state_json, exams(title)")
       .eq("user_id", user.id)
       .eq("status", "in_progress")
       .order("started_at", { ascending: false })
@@ -158,9 +164,15 @@ export async function getWorkspaceBootstrapData(
       .limit(80),
     supabase
       .from("flashcards")
-      .select("id, area, discipline, topic, front_md")
+      .select("id, area, discipline, topic, front_md, back_md")
       .is("user_id", null)
       .limit(60),
+    supabase.rpc("get_flashcard_decks_summary"),
+    supabase
+      .from("review_queue")
+      .select("flashcard_id")
+      .eq("user_id", user.id)
+      .not("flashcard_id", "is", null),
     supabase
       .from("formulas")
       .select("*")
@@ -181,7 +193,8 @@ export async function getWorkspaceBootstrapData(
       .limit(30),
     supabase
       .from("essay_themes")
-      .select("id, year, application_type, title, axis")
+      .select("id, year, application_type, title, axis, theme_axis, source_type, supporting_texts_json")
+      .order("source_type", { ascending: true })
       .order("year", { ascending: false }),
     supabase
       .from("reference_essays")
@@ -412,6 +425,30 @@ export async function getWorkspaceBootstrapData(
     new Set((topicRowsRes.data ?? []).map((t) => t.topic).filter(Boolean)),
   ).sort((a, b) => a.localeCompare(b, "pt-BR"));
 
+  const activeSimState = (activeSimRaw?.state_json ?? {}) as {
+    answers?: Record<string, string>;
+    questionIds?: string[];
+  };
+  const activeSimAnswered = activeSimState.answers
+    ? Object.keys(activeSimState.answers).length
+    : 0;
+  const activeSimTotal = Array.isArray(activeSimState.questionIds)
+    ? activeSimState.questionIds.length
+    : 90;
+
+  const flashcardDecks: FlashcardDeckSummary[] = (
+    (flashcardDecksRes.data ?? []) as Array<Record<string, unknown>>
+  ).map((d) => ({
+    discipline: String(d.discipline ?? "Geral"),
+    area: String(d.area ?? "LC"),
+    total_cards: Number(d.total_cards ?? 0),
+    topics_count: Number(d.topics_count ?? 0),
+  }));
+
+  const queuedFlashcardIds = (queuedFlashcardsRes.data ?? [])
+    .map((r) => (r.flashcard_id ? String(r.flashcard_id) : null))
+    .filter((id): id is string => Boolean(id));
+
   return {
     user: {
       id: user.id,
@@ -432,6 +469,8 @@ export async function getWorkspaceBootstrapData(
             remaining_seconds: activeSimRaw.remaining_seconds,
             started_at: activeSimRaw.started_at,
             exam_title: activeSimExam?.title ?? null,
+            answered_count: activeSimAnswered,
+            total_questions: activeSimTotal,
           }
         : null,
       recentEssays: recentEssaysRes.data ?? [],
@@ -447,6 +486,8 @@ export async function getWorkspaceBootstrapData(
       dueItems,
       errorEntries,
       sampleFlashcards: (globalCardsRes.data ?? []) as GlobalFlashcard[],
+      flashcardDecks,
+      queuedFlashcardIds,
       formulas: (formulasRes.data ?? []) as FormulaItem[],
     },
     simulados: {

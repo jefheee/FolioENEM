@@ -247,7 +247,7 @@ export function AccountHub() {
         mode: s.mode,
         estimatedTriScore: s.estimated_tri_score,
         finishedAt: s.finished_at,
-        examTitle: s.exam_title ?? "Simulado Fólio",
+        examTitle: s.exam_title ?? "Simulado FólioENEM",
       })),
     [simulados.history],
   );
@@ -664,7 +664,7 @@ export function AccountHub() {
             <div className="max-w-2xl space-y-6">
               <div className="rounded-xl border border-border bg-card p-5 space-y-4">
                 <h2 className="font-heading text-base font-semibold">
-                  Aparência do Fólio
+                  Aparência do FólioENEM
                 </h2>
                 <p className="text-xs text-muted-foreground">
                   Alterne entre o modo escuro (Blackout) e o modo claro editorial

@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ExamHistoryRow } from "@/lib/pedagogy/personalization";
+import { autoGradeEssay } from "@/lib/pedagogy/essay-auto-grader";
+import { recalculateUserWritingProfile } from "@/lib/pedagogy/writing-profile";
 
 export type HistoryDocumentField =
   | "redacao_image_path"
@@ -203,10 +205,22 @@ export async function upsertExamHistory(input: UpsertExamHistoryInput) {
     throw new Error("Não foi possível salvar os dados desta edição do ENEM.");
   }
 
+  const hasCompetencyScores =
+    parsed.c1Score != null ||
+    parsed.c2Score != null ||
+    parsed.c3Score != null ||
+    parsed.c4Score != null ||
+    parsed.c5Score != null;
+
+  let writingProfile = null;
+  if (hasCompetencyScores) {
+    writingProfile = await recalculateUserWritingProfile(supabase, user.id);
+  }
+
   revalidatePath("/historico");
   revalidatePath("/dashboard");
 
-  return { history: data as ExamHistoryRow };
+  return { history: data as ExamHistoryRow, writingProfile };
 }
 
 export async function deleteExamHistory(id: string) {
@@ -425,4 +439,125 @@ export async function removeHistoryDocument(
 
   revalidatePath("/historico");
   return { ok: true };
+}
+
+const SaveExternalEssaySchema = z.object({
+  origin: z.enum(["enem_anterior", "rascunho_externo"]),
+  examYear: z.number().int().min(2009).max(2030).optional().nullable(),
+  themeTitle: z.string().trim().min(3, "Informe o tema da redação.").max(300),
+  text: z.string().trim().max(15000).optional().default(""),
+  lineCount: z.number().int().min(0).max(60).optional().nullable(),
+  c1Score: z.number().int().min(0).max(200).optional().nullable(),
+  c2Score: z.number().int().min(0).max(200).optional().nullable(),
+  c3Score: z.number().int().min(0).max(200).optional().nullable(),
+  c4Score: z.number().int().min(0).max(200).optional().nullable(),
+  c5Score: z.number().int().min(0).max(200).optional().nullable(),
+  totalScore: z.number().int().min(0).max(1000).optional().nullable(),
+  sourceImagePath: z.string().max(500).optional().nullable(),
+  ocrRawText: z.string().max(15000).optional().nullable(),
+});
+
+export type SaveExternalEssayInput = z.input<typeof SaveExternalEssaySchema>;
+
+export async function saveExternalEssayToDna(input: SaveExternalEssayInput) {
+  const parsed = SaveExternalEssaySchema.parse(input);
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Não autenticado.");
+
+  if (
+    parsed.sourceImagePath &&
+    !isSafeUserStoragePath(parsed.sourceImagePath, user.id)
+  ) {
+    throw new Error("Caminho de imagem de redação inválido.");
+  }
+
+  const cleanText = parsed.text.trim();
+  const hasOfficialScores =
+    parsed.c1Score != null &&
+    parsed.c2Score != null &&
+    parsed.c3Score != null &&
+    parsed.c4Score != null &&
+    parsed.c5Score != null;
+
+  if (!hasOfficialScores && cleanText.length < 30) {
+    throw new Error(
+      "Informe as notas C1–C5 ou cole/transcreva o texto da redação (mínimo de 30 caracteres) para calcular o DNA de Escrita.",
+    );
+  }
+
+  const estimatedLines =
+    parsed.lineCount && parsed.lineCount > 0
+      ? parsed.lineCount
+      : Math.max(1, Math.min(30, Math.ceil(cleanText.length / 55)));
+
+  const localAnalysis =
+    cleanText.length >= 30
+      ? autoGradeEssay({
+          text: cleanText,
+          themeTitle: parsed.themeTitle,
+          lineCount: estimatedLines,
+        })
+      : null;
+
+  const c1 = hasOfficialScores ? parsed.c1Score! : (localAnalysis?.scores.c1 ?? 0);
+  const c2 = hasOfficialScores ? parsed.c2Score! : (localAnalysis?.scores.c2 ?? 0);
+  const c3 = hasOfficialScores ? parsed.c3Score! : (localAnalysis?.scores.c3 ?? 0);
+  const c4 = hasOfficialScores ? parsed.c4Score! : (localAnalysis?.scores.c4 ?? 0);
+  const c5 = hasOfficialScores ? parsed.c5Score! : (localAnalysis?.scores.c5 ?? 0);
+  const totalScore = hasOfficialScores
+    ? (parsed.totalScore ?? c1 + c2 + c3 + c4 + c5)
+    : (localAnalysis?.totalScore ?? c1 + c2 + c3 + c4 + c5);
+
+  const graderEngine = hasOfficialScores
+    ? parsed.origin === "enem_anterior"
+      ? "oficial_inep"
+      : "manual"
+    : "local";
+
+  const evaluationMode = hasOfficialScores
+    ? parsed.origin === "enem_anterior"
+      ? "oficial_inep"
+      : "self"
+    : "auto_local";
+
+  const { data: inserted, error } = await supabase
+    .from("essays")
+    .insert({
+      user_id: user.id,
+      exam_year: parsed.examYear ?? null,
+      theme_title: parsed.themeTitle,
+      draft_text: cleanText,
+      final_text: cleanText,
+      line_count: estimatedLines,
+      status: "graded",
+      origin: parsed.origin,
+      source_image_path: parsed.sourceImagePath ?? null,
+      ocr_raw_text: parsed.ocrRawText ?? null,
+      grader_engine: graderEngine,
+      evaluation_mode: evaluationMode,
+      total_score: totalScore,
+      c1_score: c1,
+      c2_score: c2,
+      c3_score: c3,
+      c4_score: c4,
+      c5_score: c5,
+      ai_feedback_json: localAnalysis ?? null,
+    })
+    .select("*")
+    .single();
+
+  if (error || !inserted) {
+    throw new Error("Não foi possível salvar a redação no seu DNA de Escrita.");
+  }
+
+  const writingProfile = await recalculateUserWritingProfile(supabase, user.id);
+
+  revalidatePath("/historico");
+  revalidatePath("/redacao");
+  revalidatePath("/dashboard");
+
+  return { essay: inserted, writingProfile };
 }

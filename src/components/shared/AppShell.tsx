@@ -41,6 +41,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { FolioWordmark } from "@/components/shared/FolioLogo";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -95,8 +96,8 @@ export function AppShell({ children, userName, userAvatar }: AppShellProps) {
               </SheetTrigger>
               <SheetContent side="left" className="bg-card border-border w-72 p-0">
                 <SheetHeader className="border-b border-border px-5 py-4">
-                  <SheetTitle className="font-serif text-xl font-medium text-left">
-                    Fólio
+                  <SheetTitle className="text-left">
+                    <FolioWordmark size="sm" />
                   </SheetTitle>
                 </SheetHeader>
                 <div className="flex flex-col justify-between flex-1 overflow-y-auto p-3 space-y-6">
@@ -151,9 +152,9 @@ export function AppShell({ children, userName, userAvatar }: AppShellProps) {
 
             <Link
               href="/dashboard"
-              className="font-serif text-xl tracking-tight font-medium flex items-center gap-2 shrink-0"
+              className="flex items-center gap-2 shrink-0 hover:opacity-90 transition-opacity"
             >
-              <span>Fólio</span>
+              <FolioWordmark size="md" />
             </Link>
 
             <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1">

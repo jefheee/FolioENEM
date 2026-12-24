@@ -1,20 +1,41 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { generateStructuredJson, isAiEnabled, sanitizeUserPromptInput } from "@/lib/ai/gemini";
+import {
+  generateStructuredJson,
+  isAiEnabled,
+  sanitizeUserPromptInput,
+} from "@/lib/ai/gemini";
 import { checkAndRecordAiUsage } from "@/lib/ai/rate-limit";
-import { ESSAY_GRADE_JSON_SCHEMA, ESSAY_GRADER_SYSTEM_PROMPT } from "@/lib/ai/essay-rubric";
+import {
+  ESSAY_GRADE_JSON_SCHEMA,
+  ESSAY_GRADER_SYSTEM_PROMPT,
+} from "@/lib/ai/essay-rubric";
+import {
+  autoGradeEssay,
+  type AutoEssayGradeResult,
+} from "@/lib/pedagogy/essay-auto-grader";
+import { recalculateUserWritingProfile } from "@/lib/pedagogy/writing-profile";
 
-const RequestSchema = z
-  .object({
-    essayId: z.string().uuid().optional(),
-    simulationId: z.string().uuid().optional(),
-    examYear: z.number().int().min(2009).max(2030).optional().nullable(),
-    themeTitle: z.string().trim().min(3).max(400),
-    text: z.string().trim().min(20).max(8000),
-    lineCount: z.number().int().min(1).max(60),
-  })
-  .strict();
+const RequestSchema = z.object({
+  essayId: z.string().uuid().optional().nullable(),
+  simulationId: z.string().uuid().optional().nullable(),
+  examYear: z.number().int().min(2009).max(2030).optional().nullable(),
+  themeTitle: z
+    .string()
+    .trim()
+    .min(3, "Informe o tema da redação (mínimo 3 caracteres).")
+    .max(400),
+  text: z
+    .string()
+    .trim()
+    .min(20, "Escreva pelo menos 8 linhas para enviar à correção.")
+    .max(12000),
+  lineCount: z.number().int().min(1).max(60).optional().nullable(),
+  supportingTexts: z.array(z.string()).optional().nullable(),
+  origin: z.string().trim().max(40).optional().nullable(),
+  preferLocal: z.boolean().optional().default(false),
+});
 
 const ScoreLevel = z.union([
   z.literal(0),
@@ -74,6 +95,60 @@ const GradeOutputSchema = z.object({
   priority_next_steps: z.array(z.string()),
 });
 
+function mapAutoGradeToUnifiedGrade(auto: AutoEssayGradeResult) {
+  return {
+    risk_alert: {
+      has_risk: auto.riskAlert.hasRisk,
+      reason: auto.riskAlert.reason,
+      evidence: auto.riskAlert.evidence,
+    },
+    c1: {
+      score: auto.scores.c1,
+      justification: auto.justifications.c1,
+      recurring_errors: auto.highlights
+        .filter((h) => h.competence === "C1")
+        .map((h) => `${h.issue}: "${h.excerpt}"`),
+    },
+    c2: {
+      score: auto.scores.c2,
+      justification: auto.justifications.c2,
+      repertoire_evaluation: auto.justifications.c2,
+    },
+    c3: {
+      score: auto.scores.c3,
+      justification: auto.justifications.c3,
+      project_strengths_and_gaps: auto.justifications.c3,
+    },
+    c4: {
+      score: auto.scores.c4,
+      justification: auto.justifications.c4,
+      cohesion_notes:
+        auto.repeatedConnectives.length > 0
+          ? `Conectivos repetidos: ${auto.repeatedConnectives
+              .map((r) => `${r.term} (${r.count}x)`)
+              .join(", ")}.`
+          : auto.justifications.c4,
+    },
+    c5: {
+      score: auto.scores.c5,
+      justification: auto.justifications.c5,
+      elements: auto.c5Elements,
+    },
+    highlights: auto.highlights.map((h) => ({
+      excerpt: h.excerpt,
+      competence: h.competence,
+      issue: h.issue,
+      rewrite_suggestion: h.rewriteSuggestion,
+    })),
+    overall_summary: `Correção automática concluída com ${auto.totalScore}/1000 pontos (~${auto.metrics.estimatedLines} linhas, ${auto.metrics.wordCount} palavras, ${auto.metrics.paragraphCount} parágrafos).`,
+    priority_next_steps: auto.suggestions,
+    repeatedConnectives: auto.repeatedConnectives,
+    strengths: auto.strengths,
+    improvements: auto.improvements,
+    metrics: auto.metrics,
+  };
+}
+
 export async function POST(request: Request) {
   try {
     const supabase = await createClient();
@@ -85,92 +160,152 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
     }
 
-    if (!isAiEnabled()) {
-      return NextResponse.json({
-        aiAvailable: false,
-        message:
-          "Corretor IA opcional não configurado neste ambiente. Utilize a Autoavaliação Guiada (Cartilha INEP 2025) para corrigir e acompanhar sua redação sem IA.",
-      });
-    }
-
     const body = await request.json();
     const parsed = RequestSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Dados da redação inválidos." }, { status: 400 });
+      const firstMsg =
+        parsed.error.issues[0]?.message ??
+        "Escreva pelo menos 8 linhas e informe um tema válido para corrigir.";
+      return NextResponse.json({ error: firstMsg }, { status: 400 });
     }
 
-    const rate = await checkAndRecordAiUsage(user.id, "grade_essay");
-    if (!rate.allowed) {
+    const {
+      essayId,
+      simulationId,
+      examYear,
+      themeTitle,
+      text,
+      lineCount,
+      supportingTexts,
+      origin,
+      preferLocal,
+    } = parsed.data;
+
+    const estimatedLines =
+      lineCount ?? Math.max(1, Math.ceil(text.trim().length / 70));
+    if (estimatedLines < 8 && text.trim().split(/\s+/).length < 45) {
       return NextResponse.json(
-        { error: "Limite horário de correções de redação atingido." },
-        { status: 429 },
+        { error: "Escreva pelo menos 8 linhas para enviar à correção." },
+        { status: 400 },
       );
     }
 
-    const { essayId, simulationId, examYear, themeTitle, text, lineCount } = parsed.data;
     const safeText = sanitizeUserPromptInput(text);
 
-    const userInput = `Tema oficial / proposto: ${themeTitle}
-Linhas estimadas na folha pautada: ${lineCount} (regra oficial: mínimo 8 linhas para não anular por texto insuficiente; máximo 30 linhas).
+    let engine: "gemini" | "local" = "local";
+    let modelVersion: string | null = null;
+    let gradePayload: Record<string, unknown> | null = null;
+    let totalScore = 0;
+    let c1Score = 0;
+    let c2Score = 0;
+    let c3Score = 0;
+    let c4Score = 0;
+    let c5Score = 0;
+
+    if (isAiEnabled() && !preferLocal) {
+      const rate = await checkAndRecordAiUsage(user.id, "grade_essay");
+      if (rate.allowed) {
+        try {
+          const userInput = `Tema oficial / proposto: ${themeTitle}
+Linhas estimadas na folha pautada: ${estimatedLines} (regra oficial: mínimo 8 linhas para não anular por texto insuficiente; máximo 30 linhas).
 
 <redacao_candidato>
 ${safeText}
 </redacao_candidato>`;
 
-    const { data: grade, modelUsed } = await generateStructuredJson({
-      model: "gemini-4-neon",
-      fallbackModel: "gemini-helium",
-      systemInstruction: ESSAY_GRADER_SYSTEM_PROMPT,
-      userInput,
-      jsonSchema: ESSAY_GRADE_JSON_SCHEMA,
-      zodSchema: GradeOutputSchema,
-    });
+          const { data: grade, modelUsed } = await generateStructuredJson({
+            model: "gemini-4-neon",
+            fallbackModel: "gemini-helium",
+            systemInstruction: ESSAY_GRADER_SYSTEM_PROMPT,
+            userInput,
+            jsonSchema: ESSAY_GRADE_JSON_SCHEMA,
+            zodSchema: GradeOutputSchema,
+          });
 
-    const totalScore =
-      grade.c1.score + grade.c2.score + grade.c3.score + grade.c4.score + grade.c5.score;
+          engine = "gemini";
+          modelVersion = modelUsed;
+          c1Score = grade.c1.score;
+          c2Score = grade.c2.score;
+          c3Score = grade.c3.score;
+          c4Score = grade.c4.score;
+          c5Score = grade.c5.score;
+          totalScore = c1Score + c2Score + c3Score + c4Score + c5Score;
+          gradePayload = { ...grade, model_version: modelUsed };
+        } catch {
+          // Fallback automático e silencioso para o motor determinístico local
+          engine = "local";
+        }
+      }
+    }
 
-    const payload = {
+    if (engine === "local" || !gradePayload) {
+      const auto = autoGradeEssay({
+        text: safeText,
+        themeTitle,
+        supportingTexts: supportingTexts ?? undefined,
+        lineCount: estimatedLines,
+      });
+      engine = "local";
+      c1Score = auto.scores.c1;
+      c2Score = auto.scores.c2;
+      c3Score = auto.scores.c3;
+      c4Score = auto.scores.c4;
+      c5Score = auto.scores.c5;
+      totalScore = auto.totalScore;
+      gradePayload = mapAutoGradeToUnifiedGrade(auto);
+    }
+
+    const dbPayload = {
       user_id: user.id,
       simulation_id: simulationId ?? null,
       exam_year: examYear ?? null,
       theme_title: themeTitle,
       final_text: safeText,
-      line_count: lineCount,
+      line_count: estimatedLines,
       status: "graded" as const,
-      evaluation_mode: "ai" as const,
+      origin: origin ?? "studio",
+      grader_engine: engine,
+      evaluation_mode: engine === "gemini" ? ("ai" as const) : ("auto_local" as const),
       total_score: totalScore,
-      c1_score: grade.c1.score,
-      c2_score: grade.c2.score,
-      c3_score: grade.c3.score,
-      c4_score: grade.c4.score,
-      c5_score: grade.c5.score,
-      ai_feedback_json: { ...grade, model_version: modelUsed },
+      c1_score: c1Score,
+      c2_score: c2Score,
+      c3_score: c3Score,
+      c4_score: c4Score,
+      c5_score: c5Score,
+      ai_feedback_json: gradePayload,
     };
 
     let savedId = essayId ?? null;
     if (essayId) {
       const { error } = await supabase
         .from("essays")
-        .update(payload)
+        .update(dbPayload)
         .eq("id", essayId)
         .eq("user_id", user.id);
       if (error) throw error;
     } else {
       const { data: inserted, error } = await supabase
         .from("essays")
-        .insert(payload)
+        .insert(dbPayload)
         .select("id")
         .single();
       if (error) throw error;
       savedId = inserted.id;
     }
 
+    const writingProfile = await recalculateUserWritingProfile(
+      supabase,
+      user.id,
+    ).catch(() => null);
+
     return NextResponse.json({
-      aiAvailable: true,
+      aiAvailable: engine === "gemini",
       essayId: savedId,
       totalScore,
-      grade,
-      modelVersion: modelUsed,
+      engine,
+      grade: gradePayload,
+      writingProfile,
+      modelVersion,
     });
   } catch {
     return NextResponse.json(

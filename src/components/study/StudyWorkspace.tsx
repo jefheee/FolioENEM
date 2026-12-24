@@ -30,6 +30,7 @@ import {
   type StudySupportFormula,
 } from "@/app/actions/study";
 import { addFlashcardToQueue } from "@/app/actions/review";
+import { formatQuestion } from "@/lib/questions/format-question";
 import { useWorkspace } from "@/lib/store/workspace-store";
 import { MarkdownMath } from "@/components/shared/MarkdownMath";
 import { QuestionImage } from "@/components/shared/QuestionImage";
@@ -114,57 +115,36 @@ const ERROR_REASONS = [
   { id: "tempo" as const, label: "Tempo" },
 ];
 
-function isBibliographicReferenceLine(line: string): boolean {
-  const trimmed = line.trim();
-  if (!trimmed) return false;
-  if (/^(Dispon[íi]vel\s+em:|Acesso\s+em:|Fonte:|Adaptado\s+de:)/i.test(trimmed)) {
-    return true;
-  }
-  if (/(Dispon[íi]vel\s+em:|Acesso\s+em:)/i.test(trimmed)) {
-    return true;
-  }
-  // Uppercase author/work citation line (e.g. "SILVA, J. Título..." or "BRASIL. Ministério...")
-  const noMarkdown = trimmed.replace(/[*_`>#]/g, "").trim();
-  if (
-    noMarkdown.length >= 10 &&
-    /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}[A-ZÁÉÍÓÚÂÊÔÃÕÇ\s,'".:;()-]{4,}$/.test(noMarkdown) &&
-    !/[=+\-*/^$\\]/.test(noMarkdown)
-  ) {
-    return true;
-  }
-  // Leading uppercase author surname followed by title (e.g. "CANDIDO, A. O direito à literatura.")
-  if (
-    /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{3,}(?:\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,})*,\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]/.test(
-      noMarkdown,
-    )
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function splitContextAndReferences(contextMd: string): {
-  bodyMd: string;
-  references: string[];
-} {
-  if (!contextMd) return { bodyMd: "", references: [] };
-  const lines = contextMd.split(/\r?\n/);
-  const references: string[] = [];
-  const bodyLines: string[] = [];
-
-  for (const line of lines) {
-    if (isBibliographicReferenceLine(line)) {
-      references.push(line.trim());
-    } else {
-      bodyLines.push(line);
-    }
-  }
-
-  return {
-    bodyMd: bodyLines.join("\n").trim(),
-    references,
-  };
-}
+const OPTION_COLORS: Record<
+  "A" | "B" | "C" | "D" | "E",
+  { badge: string; badgeSelected: string; rowSelected: string }
+> = {
+  A: {
+    badge: "bg-[#1450F5]/12 text-[#1450F5] dark:text-[#3B82F6] border-[#1450F5]/30",
+    badgeSelected: "bg-[#1450F5] text-white border-[#1450F5]",
+    rowSelected: "border-[#1450F5]/60 bg-[#1450F5]/[0.06] ring-1 ring-[#1450F5]/25",
+  },
+  B: {
+    badge: "bg-[#00B517]/12 text-[#00B517] border-[#00B517]/30",
+    badgeSelected: "bg-[#00B517] text-white border-[#00B517]",
+    rowSelected: "border-[#00B517]/60 bg-[#00B517]/[0.06] ring-1 ring-[#00B517]/25",
+  },
+  C: {
+    badge: "bg-[#D97706]/12 text-[#D97706] border-[#D97706]/30",
+    badgeSelected: "bg-[#D97706] text-white border-[#D97706]",
+    rowSelected: "border-[#D97706]/60 bg-[#D97706]/[0.06] ring-1 ring-[#D97706]/25",
+  },
+  D: {
+    badge: "bg-[#EF4444]/12 text-[#EF4444] border-[#EF4444]/30",
+    badgeSelected: "bg-[#EF4444] text-white border-[#EF4444]",
+    rowSelected: "border-[#EF4444]/60 bg-[#EF4444]/[0.06] ring-1 ring-[#EF4444]/25",
+  },
+  E: {
+    badge: "bg-[#7C3AED]/12 text-[#7C3AED] border-[#7C3AED]/30",
+    badgeSelected: "bg-[#7C3AED] text-white border-[#7C3AED]",
+    rowSelected: "border-[#7C3AED]/60 bg-[#7C3AED]/[0.06] ring-1 ring-[#7C3AED]/25",
+  },
+};
 
 function InlineKatex({ latex }: { latex: string }) {
   const html = useMemo(() => {
@@ -251,15 +231,20 @@ function QuestionStudyPanel({
   const [fcSaving, setFcSaving] = useState(false);
   const [fcSaved, setFcSaved] = useState(false);
 
+  const { data: workspaceData, addReviewItemsLocal } = useWorkspace();
   const startedAtRef = useRef<number>(0);
 
   useEffect(() => {
     startedAtRef.current = Date.now();
   }, []);
 
-  const { bodyMd, references } = useMemo(
-    () => splitContextAndReferences(current.context_md),
-    [current.context_md],
+  const formatted = useMemo(
+    () =>
+      formatQuestion({
+        context_md: current.context_md,
+        statement_md: current.statement_md,
+      }),
+    [current.context_md, current.statement_md],
   );
 
   const handleConfirm = useCallback(async () => {
@@ -522,9 +507,11 @@ function QuestionStudyPanel({
           </div>
 
           {/* Context text */}
-          {bodyMd && (
-            <div className="text-[15px] leading-relaxed text-foreground/90">
-              <MarkdownMath content={bodyMd} />
+          {formatted.paragraphs.length > 0 && (
+            <div className="space-y-3 text-[15px] leading-relaxed text-foreground/90">
+              {formatted.paragraphs.map((paragraph, idx) => (
+                <MarkdownMath key={idx} content={paragraph} className="prose-p:my-0" />
+              ))}
             </div>
           )}
 
@@ -539,9 +526,9 @@ function QuestionStudyPanel({
             ))}
 
           {/* Auto-detected bibliographic references */}
-          {references.length > 0 && (
-            <div className="pt-2 border-t border-border/50 space-y-0.5 text-xs text-muted-foreground/80 leading-relaxed">
-              {references.map((ref, idx) => (
+          {formatted.references.length > 0 && (
+            <div className="space-y-0.5 text-xs text-muted-foreground/70 text-right leading-relaxed">
+              {formatted.references.map((ref, idx) => (
                 <p key={idx} className="break-words">
                   {ref}
                 </p>
@@ -550,19 +537,22 @@ function QuestionStudyPanel({
           )}
 
           {/* Highlighted command */}
-          <div className="mt-1 rounded-xl border border-primary/25 bg-primary/[0.04] p-4">
-            <div className="text-[15px] font-medium text-foreground leading-relaxed">
-              <MarkdownMath content={current.statement_md} />
+          {formatted.commandMd && (
+            <div className="mt-1 border-l-[3px] border-primary pl-3.5 py-0.5">
+              <div className="text-[16px] font-semibold leading-relaxed text-foreground">
+                <MarkdownMath content={formatted.commandMd} className="prose-p:my-0" />
+              </div>
             </div>
-          </div>
+          )}
         </section>
 
         {/* Right column (45% -> 5/12): Alternatives & Post-Answer */}
-        <section className="lg:col-span-5 h-full overflow-y-auto folio-scroll rounded-xl border border-border bg-card p-5 flex flex-col gap-4">
+        <section className="lg:col-span-5 h-full overflow-y-auto folio-scroll rounded-xl border border-border bg-card p-5 flex flex-col gap-3">
           {/* Alternatives A-E */}
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {current.alternatives_json.map((alt) => {
               const letter = alt.letter.toUpperCase() as "A" | "B" | "C" | "D" | "E";
+              const colorTheme = OPTION_COLORS[letter] ?? OPTION_COLORS.A;
               const isSelected = selected === letter;
               const isCrossed = crossed.has(letter);
               const isCorrectOption =
@@ -576,7 +566,7 @@ function QuestionStudyPanel({
                   className={cn(
                     "group relative flex items-stretch gap-2 rounded-xl border transition-all",
                     !result && isSelected
-                      ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                      ? colorTheme.rowSelected
                       : !result
                         ? "border-border bg-background/60 hover:border-foreground/30 hover:bg-muted/40"
                         : isCorrectOption
@@ -591,7 +581,7 @@ function QuestionStudyPanel({
                     disabled={Boolean(result)}
                     onClick={() => setSelected(letter)}
                     className={cn(
-                      "flex-1 flex items-start gap-3 p-3.5 text-left cursor-pointer disabled:cursor-default",
+                      "flex-1 flex items-start gap-3 p-3 text-left cursor-pointer disabled:cursor-default",
                       isCrossed && !result && "opacity-40 line-through",
                     )}
                   >
@@ -599,12 +589,14 @@ function QuestionStudyPanel({
                       className={cn(
                         "shrink-0 w-7 h-7 rounded-lg font-mono text-xs font-semibold flex items-center justify-center border transition-colors",
                         !result && isSelected
-                          ? "bg-primary text-primary-foreground border-primary"
-                          : isCorrectOption
-                            ? "bg-emerald-500 text-white border-emerald-500"
-                            : isWrongSelected
-                              ? "bg-destructive text-white border-destructive"
-                              : "bg-secondary text-secondary-foreground border-border",
+                          ? colorTheme.badgeSelected
+                          : !result
+                            ? colorTheme.badge
+                            : isCorrectOption
+                              ? "bg-emerald-500 text-white border-emerald-500"
+                              : isWrongSelected
+                                ? "bg-destructive text-white border-destructive"
+                                : "bg-secondary text-secondary-foreground border-border",
                       )}
                     >
                       {letter}
@@ -640,7 +632,7 @@ function QuestionStudyPanel({
 
           {/* Pre-answer: 1-click confidence & confirm */}
           {!result ? (
-            <div className="mt-auto pt-3 border-t border-border/70 space-y-3">
+            <div className="pt-2.5 border-t border-border/70 space-y-2.5">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
                   <span>CONFIANÇA</span>
@@ -848,7 +840,9 @@ function QuestionStudyPanel({
 
                           {supportFlashcards.map((card) => {
                             const flipped = flippedCards.has(card.id);
-                            const queued = queuedFlashcards.has(card.id);
+                            const queued =
+                              queuedFlashcards.has(card.id) ||
+                              workspaceData.practice.queuedFlashcardIds.includes(card.id);
                             return (
                               <div
                                 key={card.id}
@@ -879,10 +873,13 @@ function QuestionStudyPanel({
                                       type="button"
                                       disabled={queued}
                                       onClick={async () => {
-                                        await addFlashcardToQueue(card.id);
+                                        const res = await addFlashcardToQueue(card.id);
                                         setQueuedFlashcards((prev) => new Set(prev).add(card.id));
+                                        if (res?.item) {
+                                          addReviewItemsLocal([res.item], [card.id]);
+                                        }
                                       }}
-                                      className="ml-2 text-[11px] text-muted-foreground hover:text-foreground disabled:text-emerald-600 cursor-pointer"
+                                      className="ml-2 text-[11px] text-muted-foreground hover:text-foreground disabled:text-[#00B517] cursor-pointer"
                                     >
                                       {queued ? "Na fila ✓" : "+ Revisão"}
                                     </button>
@@ -1096,7 +1093,13 @@ export function StudyWorkspace({
           cachedExplanationIds: string[];
         };
 
-        const incoming = json.questions ?? [];
+        const incoming = (json.questions ?? []).filter(
+          (q) =>
+            formatQuestion({
+              context_md: q.context_md,
+              statement_md: q.statement_md,
+            }).hasContent,
+        );
         for (const q of incoming) {
           seenSessionIdsRef.current.add(q.id);
         }
@@ -1151,6 +1154,14 @@ export function StudyWorkspace({
     const guessSet = new Set(guessedIds);
 
     const base = questions.filter((item) => {
+      if (
+        !formatQuestion({
+          context_md: item.context_md,
+          statement_md: item.statement_md,
+        }).hasContent
+      ) {
+        return false;
+      }
       if (filters.area && item.area !== filters.area) return false;
       if (filters.year && String(item.exam_year) !== filters.year) return false;
       if (filters.topic && item.topic !== filters.topic) return false;

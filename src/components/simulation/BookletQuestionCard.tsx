@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { Flag, Scissors } from "lucide-react";
 import type { BookletQuestion } from "@/lib/booklet/paginator";
 import type { BookletThemeConfig } from "@/lib/booklet/themes";
+import { formatQuestion } from "@/lib/questions/format-question";
 import { MarkdownMath } from "@/components/shared/MarkdownMath";
 import { QuestionImage } from "@/components/shared/QuestionImage";
 import { cn } from "@/lib/utils";
@@ -56,60 +57,6 @@ function applyTextHighlights(container: HTMLElement, phrases: string[]) {
   }
 }
 
-interface ParsedSegment {
-  type: "divider" | "citation" | "prose";
-  text: string;
-}
-
-function isCitationLine(line: string): boolean {
-  const trimmed = line.trim();
-  if (!trimmed) return false;
-  if (/Disponível em:/i.test(trimmed) || /Acesso em:/i.test(trimmed)) return true;
-  if (/^[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}[,;.]/.test(trimmed)) return true;
-  // Short all-caps reference lines (at least 12 chars, mostly uppercase)
-  if (
-    trimmed.length >= 12 &&
-    trimmed.length <= 180 &&
-    trimmed === trimmed.toUpperCase() &&
-    /[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{4,}/.test(trimmed) &&
-    !/^TEXTO\s+\d+$/i.test(trimmed)
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function parseContextSegments(content: string): ParsedSegment[] {
-  const blocks = content.split(/\n{2,}/);
-  const segments: ParsedSegment[] = [];
-
-  for (const raw of blocks) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-
-    if (/^TEXTO\s+\d+$/i.test(trimmed)) {
-      segments.push({ type: "divider", text: trimmed.toUpperCase() });
-      continue;
-    }
-
-    const lines = trimmed.split("\n");
-    const lastLine = lines[lines.length - 1]?.trim() ?? "";
-    const isAbnt = isCitationLine(lastLine);
-
-    if (isAbnt && lines.length === 1) {
-      segments.push({ type: "citation", text: trimmed });
-    } else if (isAbnt && lines.length > 1) {
-      const body = lines.slice(0, -1).join("\n").trim();
-      if (body) segments.push({ type: "prose", text: body });
-      segments.push({ type: "citation", text: lastLine });
-    } else {
-      segments.push({ type: "prose", text: trimmed });
-    }
-  }
-
-  return segments;
-}
-
 interface BookletQuestionCardProps {
   question: BookletQuestion;
   theme: BookletThemeConfig;
@@ -143,9 +90,13 @@ export function BookletQuestionCard({
   const highlightKey = highlights.join("||");
   const palette = isPaper ? theme.paper : theme.blackout;
 
-  const segments = useMemo(
-    () => (question.context_md ? parseContextSegments(question.context_md) : []),
-    [question.context_md],
+  const formatted = useMemo(
+    () =>
+      formatQuestion({
+        context_md: question.context_md,
+        statement_md: question.statement_md,
+      }),
+    [question.context_md, question.statement_md],
   );
 
   useEffect(() => {
@@ -166,15 +117,10 @@ export function BookletQuestionCard({
   };
 
   return (
-    <article className="booklet-official-font space-y-2 pb-3 border-b border-border/50 last:border-b-0 last:pb-0">
-      {/* Question Header: QUESTÃO XX + thin colored underline + Flag */}
-      <div
-        className={cn(
-          "flex items-center justify-between gap-2 pb-0.5 border-b-2",
-          palette.questionUnderline,
-        )}
-      >
-        <div className="flex items-center gap-1.5">
+    <article className="booklet-official-font space-y-2 pb-3 border-b-[3px] border-double border-border/80 last:border-b-0 last:pb-0">
+      {/* Question Header: QUESTÃO XX + rounded colored bar + Flag */}
+      <div className="flex items-center gap-2 pb-0.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <h3
             className="font-extrabold tracking-wide uppercase"
             style={{ fontSize: "calc(11px * var(--booklet-font-scale, 1))" }}
@@ -188,12 +134,20 @@ export function BookletQuestionCard({
           )}
         </div>
 
+        <div
+          aria-hidden="true"
+          className={cn(
+            "flex-1 h-2 rounded-full",
+            palette.bannerBg,
+          )}
+        />
+
         <button
           type="button"
           onClick={() => onToggleFlag(question.id)}
           title={isFlagged ? "Remover marcação TRI" : "Marcar para revisar (TRI)"}
           className={cn(
-            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
+            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors shrink-0",
             isFlagged
               ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
               : "text-muted-foreground hover:text-foreground",
@@ -210,7 +164,7 @@ export function BookletQuestionCard({
         </button>
       </div>
 
-      {/* Prose + Images + Statement */}
+      {/* Prose + References + Images + Command */}
       <div
         ref={proseRef}
         key={`${question.id}-${highlightKey}`}
@@ -225,31 +179,23 @@ export function BookletQuestionCard({
           highlighterOn && "selection:bg-amber-300 selection:text-black cursor-text",
         )}
       >
-        {segments.map((seg, i) => {
-          if (seg.type === "divider") {
-            return (
-              <div
-                key={i}
-                className="font-extrabold uppercase tracking-wider pt-0.5"
-                style={{ fontSize: "calc(10px * var(--booklet-font-scale, 1))" }}
-              >
-                {seg.text}
-              </div>
-            );
-          }
-          if (seg.type === "citation") {
-            return (
+        {formatted.paragraphs.map((p, i) => (
+          <MarkdownMath key={i} content={p} />
+        ))}
+
+        {formatted.references.length > 0 && (
+          <div className="space-y-0.5 pt-0.5">
+            {formatted.references.map((ref, i) => (
               <p
                 key={i}
                 className="text-right leading-snug opacity-70"
                 style={{ fontSize: "calc(9.5px * var(--booklet-font-scale, 1))" }}
               >
-                {seg.text}
+                {ref}
               </p>
-            );
-          }
-          return <MarkdownMath key={i} content={seg.text} />;
-        })}
+            ))}
+          </div>
+        )}
 
         {question.images_json?.map((src, i) => (
           <QuestionImage
@@ -259,9 +205,9 @@ export function BookletQuestionCard({
           />
         ))}
 
-        {question.statement_md && (
+        {formatted.commandMd && (
           <div className="font-medium pt-0.5 text-foreground">
-            <MarkdownMath content={question.statement_md} />
+            <MarkdownMath content={formatted.commandMd} />
           </div>
         )}
       </div>

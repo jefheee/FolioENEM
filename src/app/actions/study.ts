@@ -45,14 +45,21 @@ export async function submitAnswer(input: z.infer<typeof SubmitAnswerSchema>) {
 
   // Envia automaticamente para fila de revisão espaçada se errou ou marcou dúvida/não sabia
   if (!isCorrect || parsed.confidenceLevel !== "certeza") {
-    await supabase.from("review_queue").upsert(
-      {
+    const tomorrowIso = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const { data: existingQueue } = await supabase
+      .from("review_queue")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("question_id", parsed.questionId)
+      .maybeSingle();
+
+    if (!existingQueue) {
+      await supabase.from("review_queue").insert({
         user_id: user.id,
         question_id: parsed.questionId,
-        next_review_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-      },
-      { onConflict: "user_id,question_id", ignoreDuplicates: true },
-    );
+        next_review_at: tomorrowIso,
+      });
+    }
   }
 
   revalidatePath("/dashboard");

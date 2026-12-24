@@ -11,6 +11,7 @@ import {
 import { usePathname, useSearchParams } from "next/navigation";
 import type { SavedEssayRow } from "@/components/essay/EssayStudio";
 import type { HistoryRecordView } from "@/components/history/HistoryCharts";
+import type { ReviewItem } from "@/components/review/ReviewWorkspace";
 import type {
   AccountSubTab,
   PracticeSubTab,
@@ -19,6 +20,7 @@ import type {
   WorkspaceProfile,
   WorkspaceSection,
   WorkspaceUserAnswerSummary,
+  WritingProfile,
 } from "@/lib/workspace/types";
 
 interface RouteResolution {
@@ -117,10 +119,12 @@ interface WorkspaceContextValue {
   ) => void;
   refreshBootstrap: () => Promise<void>;
   patchProfile: (patch: Partial<WorkspaceProfile>) => void;
+  patchWritingProfile: (wp: WritingProfile | null) => void;
   patchHistory: (rows: HistoryRecordView[]) => void;
   patchEssays: (rows: SavedEssayRow[]) => void;
   recordAnswerLocal: (summary: WorkspaceUserAnswerSummary) => void;
   removeReviewItemLocal: (reviewId: string) => void;
+  addReviewItemsLocal: (items: ReviewItem[], flashcardIds?: string[]) => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -240,6 +244,13 @@ export function WorkspaceProvider({
     }));
   }, []);
 
+  const patchWritingProfile = useCallback((wp: WritingProfile | null) => {
+    setData((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, writing_profile_json: wp },
+    }));
+  }, []);
+
   const patchHistory = useCallback((rows: HistoryRecordView[]) => {
     setData((prev) => ({
       ...prev,
@@ -308,6 +319,34 @@ export function WorkspaceProvider({
     });
   }, []);
 
+  const addReviewItemsLocal = useCallback(
+    (items: ReviewItem[], flashcardIds: string[] = []) => {
+      setData((prev) => {
+        const existingIds = new Set(prev.practice.dueItems.map((i) => i.id));
+        const newItems = items.filter((i) => !existingIds.has(i.id));
+        const nextDue = [...newItems, ...prev.practice.dueItems];
+        const queuedSet = new Set(prev.practice.queuedFlashcardIds);
+        for (const fid of flashcardIds) queuedSet.add(fid);
+        for (const item of items) {
+          if (item.flashcard?.id) queuedSet.add(item.flashcard.id);
+        }
+        return {
+          ...prev,
+          dashboard: {
+            ...prev.dashboard,
+            dueCount: prev.dashboard.dueCount + newItems.length,
+          },
+          practice: {
+            ...prev.practice,
+            dueItems: nextDue,
+            queuedFlashcardIds: Array.from(queuedSet),
+          },
+        };
+      });
+    },
+    [],
+  );
+
   const value = useMemo<WorkspaceContextValue>(
     () => ({
       data,
@@ -323,10 +362,12 @@ export function WorkspaceProvider({
       navigate,
       refreshBootstrap,
       patchProfile,
+      patchWritingProfile,
       patchHistory,
       patchEssays,
       recordAnswerLocal,
       removeReviewItemLocal,
+      addReviewItemsLocal,
     }),
     [
       data,
@@ -340,10 +381,12 @@ export function WorkspaceProvider({
       navigate,
       refreshBootstrap,
       patchProfile,
+      patchWritingProfile,
       patchHistory,
       patchEssays,
       recordAnswerLocal,
       removeReviewItemLocal,
+      addReviewItemsLocal,
     ],
   );
 

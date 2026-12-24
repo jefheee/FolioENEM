@@ -59,7 +59,7 @@ const ALL_BOOKLET_COLORS: BookletThemeKey[] = [
   "cinza",
 ];
 
-const YEARS_PER_PAGE = 6;
+const YEARS_PER_PAGE = 12;
 
 export function SimuladosHub({
   exams: examsProp,
@@ -98,6 +98,9 @@ export function SimuladosHub({
   const [customCount, setCustomCount] = useState(45);
   const [customMinutes, setCustomMinutes] = useState(150);
   const [includeEssay, setIncludeEssay] = useState(false);
+  const [essaySource, setEssaySource] = useState<"random" | "inedito" | "oficial">("random");
+  const [meioIncludeEssay, setMeioIncludeEssay] = useState(false);
+  const [diagIncludeEssay, setDiagIncludeEssay] = useState(false);
 
   const [officialPage, setOfficialPage] = useState(0);
   const [startingKey, setStartingKey] = useState<string | null>(null);
@@ -162,6 +165,7 @@ export function SimuladosHub({
       customCount,
       customMinutes,
       includeEssay,
+      essaySource,
     });
   };
 
@@ -233,149 +237,200 @@ export function SimuladosHub({
           value="personalizado"
           className="flex-1 min-h-0 overflow-y-auto folio-scroll pr-1 space-y-3"
         >
-          {/* 4 One-Click Presets */}
+          {/* 4 One-Click Presets (typographic, clear composition) */}
           <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() =>
-                handleStartPreset("dia1", {
-                  mode: "personalizado",
-                  customAreas: ["LC", "CH"],
-                  customCount: 90,
-                  customMinutes: 330,
-                  includeEssay: true,
-                  essayOrder,
-                  languageChoice,
-                })
-              }
-              className="text-left border border-border hover:border-primary/60 rounded-lg p-3.5 bg-card transition-colors flex flex-col justify-between gap-2 group disabled:opacity-60"
-            >
-              <div className="space-y-1">
+            <div className="border border-border hover:border-primary/50 rounded-lg p-3.5 bg-card transition-colors flex flex-col justify-between gap-2.5">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] uppercase tracking-wider text-primary font-semibold">
-                    Preset · Dia 1
+                    Dia 1 Completo · 5h30
                   </span>
                   <PenTool className="w-3.5 h-3.5 text-primary shrink-0" />
                 </div>
                 <div className="font-serif text-base font-medium text-foreground">
-                  {startingKey === "dia1" ? "Gerando caderno..." : "Dia 1 Completo"}
+                  {startingKey === "dia1" ? "Gerando caderno..." : "Linguagens, Humanas & Redação"}
                 </div>
-                <p className="text-[11px] text-muted-foreground">
-                  90q (LC + CH) + Redação · 5h30
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  5 {languageChoice === "ingles" ? "Inglês" : "Espanhol"} + 40 LC + 45 CH + Proposta (330 min)
                 </p>
+                <div className="pt-1">
+                  <label className="sr-only" htmlFor="dia1-essay-source">
+                    Origem do tema da redação
+                  </label>
+                  <select
+                    id="dia1-essay-source"
+                    value={essaySource}
+                    onChange={(e) =>
+                      setEssaySource(e.target.value as "random" | "inedito" | "oficial")
+                    }
+                    disabled={isBusy}
+                    className="w-full h-7 rounded-md border border-border bg-background px-2 text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                  >
+                    <option value="random">Aleatória (Oficial + Tendência 2027)</option>
+                    <option value="inedito">Tema Inédito 2027</option>
+                    <option value="oficial">Tema Oficial</option>
+                  </select>
+                </div>
               </div>
-              <div className="flex items-center text-xs font-medium text-primary">
-                Iniciar agora
-                <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-0.5 transition-transform" />
-              </div>
-            </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() =>
+                  handleStartPreset("dia1", {
+                    mode: "personalizado",
+                    presetType: "dia1_completo",
+                    customAreas: ["LC", "CH"],
+                    customCount: 90,
+                    customMinutes: 330,
+                    includeEssay: true,
+                    essaySource,
+                    essayOrder,
+                    languageChoice,
+                  })
+                }
+                className="flex items-center text-xs font-medium text-primary hover:underline disabled:opacity-60 text-left"
+              >
+                Iniciar Dia 1
+                <ArrowRight className="w-3.5 h-3.5 ml-1" />
+              </button>
+            </div>
 
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() =>
-                handleStartPreset("dia2", {
-                  mode: "personalizado",
-                  customAreas: ["CN", "MT"],
-                  customCount: 90,
-                  customMinutes: 300,
-                  includeEssay: false,
-                  essayOrder: "livre",
-                  languageChoice,
-                })
-              }
-              className="text-left border border-border hover:border-primary/60 rounded-lg p-3.5 bg-card transition-colors flex flex-col justify-between gap-2 group disabled:opacity-60"
-            >
-              <div className="space-y-1">
+            <div className="border border-border hover:border-primary/50 rounded-lg p-3.5 bg-card transition-colors flex flex-col justify-between gap-2.5">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] uppercase tracking-wider text-primary font-semibold">
-                    Preset · Dia 2
+                    Dia 2 Completo · 5h00
                   </span>
                   <FileText className="w-3.5 h-3.5 text-primary shrink-0" />
                 </div>
                 <div className="font-serif text-base font-medium text-foreground">
-                  {startingKey === "dia2" ? "Gerando caderno..." : "Dia 2 Completo"}
+                  {startingKey === "dia2" ? "Gerando caderno..." : "Natureza & Matemática"}
                 </div>
-                <p className="text-[11px] text-muted-foreground">
-                  90q (CN + MT) · 5h00
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  45 Ciências da Natureza + 45 Matemática · 90 questões inéditas (300 min)
                 </p>
               </div>
-              <div className="flex items-center text-xs font-medium text-primary">
-                Iniciar agora
-                <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-0.5 transition-transform" />
-              </div>
-            </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() =>
+                  handleStartPreset("dia2", {
+                    mode: "personalizado",
+                    presetType: "dia2_completo",
+                    customAreas: ["CN", "MT"],
+                    customCount: 90,
+                    customMinutes: 300,
+                    includeEssay: false,
+                    essayOrder: "livre",
+                    languageChoice,
+                  })
+                }
+                className="flex items-center text-xs font-medium text-primary hover:underline disabled:opacity-60 text-left"
+              >
+                Iniciar Dia 2
+                <ArrowRight className="w-3.5 h-3.5 ml-1" />
+              </button>
+            </div>
 
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() =>
-                handleStartPreset("meio", {
-                  mode: "personalizado",
-                  customAreas: ["LC", "CH", "CN", "MT"],
-                  customCount: 45,
-                  customMinutes: 150,
-                  includeEssay: false,
-                  essayOrder: "livre",
-                  languageChoice,
-                })
-              }
-              className="text-left border border-border hover:border-primary/60 rounded-lg p-3.5 bg-card transition-colors flex flex-col justify-between gap-2 group disabled:opacity-60"
-            >
-              <div className="space-y-1">
+            <div className="border border-border hover:border-primary/50 rounded-lg p-3.5 bg-card transition-colors flex flex-col justify-between gap-2.5">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] uppercase tracking-wider text-primary font-semibold">
-                    Preset · Treino
+                    Meio Simulado · 2h30
                   </span>
                   <Clock className="w-3.5 h-3.5 text-primary shrink-0" />
                 </div>
                 <div className="font-serif text-base font-medium text-foreground">
-                  {startingKey === "meio" ? "Gerando caderno..." : "Meio Simulado"}
+                  {startingKey === "meio" ? "Gerando caderno..." : "45 Questões (4 Áreas)"}
                 </div>
-                <p className="text-[11px] text-muted-foreground">
-                  45q inéditas (4 áreas) · 2h30
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  ~11q por área (LC, CH, CN, MT) · 150 min
                 </p>
+                <button
+                  type="button"
+                  onClick={() => setMeioIncludeEssay((v) => !v)}
+                  className={cn(
+                    "mt-1 h-6 px-2 rounded border text-[10px] font-medium inline-flex items-center gap-1 transition-colors",
+                    meioIncludeEssay
+                      ? "border-primary bg-primary/15 text-foreground"
+                      : "border-border text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <PenTool className="w-2.5 h-2.5" />
+                  {meioIncludeEssay ? "Com Redação" : "Sem Redação"}
+                </button>
               </div>
-              <div className="flex items-center text-xs font-medium text-primary">
-                Iniciar agora
-                <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-0.5 transition-transform" />
-              </div>
-            </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() =>
+                  handleStartPreset("meio", {
+                    mode: "personalizado",
+                    presetType: "meio_simulado",
+                    customAreas: ["LC", "CH", "CN", "MT"],
+                    customCount: 45,
+                    customMinutes: 150,
+                    includeEssay: meioIncludeEssay,
+                    essaySource,
+                    essayOrder: meioIncludeEssay ? essayOrder : "livre",
+                    languageChoice,
+                  })
+                }
+                className="flex items-center text-xs font-medium text-primary hover:underline disabled:opacity-60 text-left"
+              >
+                Iniciar Meio Simulado
+                <ArrowRight className="w-3.5 h-3.5 ml-1" />
+              </button>
+            </div>
 
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() =>
-                handleStartPreset("diagnostico", {
-                  mode: "diagnostico",
-                  essayOrder: "livre",
-                  languageChoice,
-                })
-              }
-              className="text-left border border-primary/40 hover:border-primary rounded-lg p-3.5 bg-primary/5 transition-colors flex flex-col justify-between gap-2 group disabled:opacity-60"
-            >
-              <div className="space-y-1">
+            <div className="border border-primary/40 hover:border-primary rounded-lg p-3.5 bg-primary/5 transition-colors flex flex-col justify-between gap-2.5">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] uppercase tracking-wider text-primary font-semibold">
-                    Calibração TRI
+                    Diagnóstico Rápido · 45min
                   </span>
                   <Compass className="w-3.5 h-3.5 text-primary shrink-0" />
                 </div>
                 <div className="font-serif text-base font-medium text-foreground">
                   {startingKey === "diagnostico"
                     ? "Montando diagnóstico..."
-                    : "Diagnóstico Rápido"}
+                    : "Calibração TRI (16q)"}
                 </div>
-                <p className="text-[11px] text-muted-foreground">
-                  16q (4 por área) · 45min
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  4 LC + 4 CH + 4 CN + 4 MT · Nivelamento inicial
                 </p>
+                <button
+                  type="button"
+                  onClick={() => setDiagIncludeEssay((v) => !v)}
+                  className={cn(
+                    "mt-1 h-6 px-2 rounded border text-[10px] font-medium inline-flex items-center gap-1 transition-colors",
+                    diagIncludeEssay
+                      ? "border-primary bg-primary/15 text-foreground"
+                      : "border-border text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <PenTool className="w-2.5 h-2.5" />
+                  {diagIncludeEssay ? "Com Redação" : "Sem Redação"}
+                </button>
               </div>
-              <div className="flex items-center text-xs font-medium text-primary">
-                Iniciar agora
-                <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-0.5 transition-transform" />
-              </div>
-            </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() =>
+                  handleStartPreset("diagnostico", {
+                    mode: "diagnostico",
+                    includeEssay: diagIncludeEssay,
+                    essaySource,
+                    essayOrder: diagIncludeEssay ? essayOrder : "livre",
+                    languageChoice,
+                  })
+                }
+                className="flex items-center text-xs font-medium text-primary hover:underline disabled:opacity-60 text-left"
+              >
+                Iniciar Diagnóstico
+                <ArrowRight className="w-3.5 h-3.5 ml-1" />
+              </button>
+            </div>
           </div>
 
           {/* Custom Builder */}
@@ -623,7 +678,7 @@ export function SimuladosHub({
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto folio-scroll grid sm:grid-cols-2 gap-2.5 content-start">
+            <div className="flex-1 min-h-0 overflow-y-auto folio-scroll grid sm:grid-cols-2 xl:grid-cols-3 gap-2.5 content-start">
               {visibleYears.map(({ year, items }) => (
                 <div
                   key={year}

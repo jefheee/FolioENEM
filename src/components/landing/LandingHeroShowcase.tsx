@@ -38,20 +38,20 @@ const CALLOUTS = [
 export function LandingHeroShowcase() {
   return (
     <div className="space-y-6">
-      {/* 4 callouts conectados ao redor do mockup */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* 4 callouts conectados ao redor do mockup (estilo Knowt limpo) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 border-t border-border/70 pt-6">
         {CALLOUTS.map((item) => {
           const Icon = item.icon;
           return (
             <div
               key={item.title}
-              className="relative rounded-xl border border-border bg-card p-4 text-left flex flex-col justify-between gap-2.5"
+              className="text-left flex flex-col justify-between gap-2.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
                   <Icon className="w-4 h-4" />
                 </div>
-                <span className="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-md bg-secondary text-muted-foreground border border-border">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
                   {item.badge}
                 </span>
               </div>
@@ -68,7 +68,7 @@ export function LandingHeroShowcase() {
         })}
       </div>
 
-      {/* Mockup central interativo do Fólio */}
+      {/* Mockup central interativo do FólioENEM */}
       <div className="relative">
         <div className="hidden lg:grid grid-cols-4 gap-3 px-12 -mb-px">
           <div className="h-4 border-l border-dashed border-primary/40 mx-auto" />

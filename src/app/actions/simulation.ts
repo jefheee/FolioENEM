@@ -23,8 +23,65 @@ const CreateSimulationSchema = z.object({
   customCount: z.number().int().min(5).max(90).optional(),
   customMinutes: z.number().int().min(10).max(360).optional(),
   includeEssay: z.boolean().optional().default(false),
+  essaySource: z.enum(["random", "inedito", "oficial"]).optional().default("random"),
+  presetType: z.enum(["dia1_completo", "dia2_completo", "meio_simulado"]).optional(),
   bookletTheme: BookletThemeSchema.optional(),
 });
+
+function shuffleIds(ids: string[]): string[] {
+  const arr = [...ids];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+async function drawExactLcQuestions(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  language: "ingles" | "espanhol",
+  foreignCount: number,
+  generalCount: number,
+): Promise<string[]> {
+  const [{ data: foreignRows }, { data: generalRows }, { data: answeredRows }] =
+    await Promise.all([
+      supabase
+        .from("questions")
+        .select("id")
+        .eq("area", "LC")
+        .eq("language", language),
+      supabase
+        .from("questions")
+        .select("id")
+        .eq("area", "LC")
+        .is("language", null),
+      supabase
+        .from("user_answers")
+        .select("question_id")
+        .eq("user_id", userId),
+    ]);
+
+  const answeredSet = new Set(
+    ((answeredRows ?? []) as Array<{ question_id: string }>).map((r) =>
+      String(r.question_id),
+    ),
+  );
+
+  const pickPrioritizingUnanswered = (
+    rows: Array<{ id: string }> | null,
+    limit: number,
+  ): string[] => {
+    const all = (rows ?? []).map((r) => String(r.id));
+    const unseen = shuffleIds(all.filter((id) => !answeredSet.has(id)));
+    const seen = shuffleIds(all.filter((id) => answeredSet.has(id)));
+    return [...unseen, ...seen].slice(0, limit);
+  };
+
+  const foreignPicked = pickPrioritizingUnanswered(foreignRows, foreignCount);
+  const generalPicked = pickPrioritizingUnanswered(generalRows, generalCount);
+  return [...foreignPicked, ...generalPicked];
+}
 
 async function drawRandomQuestionsForArea(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -121,57 +178,80 @@ export async function createSimulation(input: z.input<typeof CreateSimulationSch
     const count = parsed.customCount ?? 30;
     durationSeconds = (parsed.customMinutes ?? 90) * 60;
 
-    const baseQuota = Math.floor(count / areas.length);
-    const remainder = count % areas.length;
+    const isDia1Preset =
+      parsed.presetType === "dia1_completo" ||
+      (areas.length === 2 && areas[0] === "LC" && areas[1] === "CH" && count === 90);
 
-    const perArea = await Promise.all(
-      areas.map((area, idx) =>
-        drawRandomQuestionsForArea(
-          supabase,
-          area,
-          parsed.languageChoice,
-          baseQuota + (idx < remainder ? 1 : 0),
+    if (isDia1Preset) {
+      const [lcIds, chIds] = await Promise.all([
+        drawExactLcQuestions(supabase, user.id, parsed.languageChoice, 5, 40),
+        drawRandomQuestionsForArea(supabase, "CH", parsed.languageChoice, 45),
+      ]);
+      questionIds = [...lcIds, ...chIds];
+    } else {
+      const baseQuota = Math.floor(count / areas.length);
+      const remainder = count % areas.length;
+
+      const perArea = await Promise.all(
+        areas.map((area, idx) =>
+          drawRandomQuestionsForArea(
+            supabase,
+            area,
+            parsed.languageChoice,
+            baseQuota + (idx < remainder ? 1 : 0),
+          ),
         ),
-      ),
-    );
+      );
 
-    questionIds = perArea.flat();
+      questionIds = perArea.flat();
 
-    // Se alguma área tinha menos questões que a cota, completa com as demais áreas
-    if (questionIds.length < count) {
-      for (const area of areas) {
-        if (questionIds.length >= count) break;
-        const extra = await drawRandomQuestionsForArea(
-          supabase,
-          area,
-          parsed.languageChoice,
-          count - questionIds.length,
-          questionIds,
-        );
-        questionIds.push(...extra);
+      // Se alguma área tinha menos questões que a cota, completa com as demais áreas
+      if (questionIds.length < count) {
+        for (const area of areas) {
+          if (questionIds.length >= count) break;
+          const extra = await drawRandomQuestionsForArea(
+            supabase,
+            area,
+            parsed.languageChoice,
+            count - questionIds.length,
+            questionIds,
+          );
+          questionIds.push(...extra);
+        }
       }
     }
 
     if (questionIds.length === 0) {
       throw new Error("Nenhuma questão encontrada para os filtros.");
     }
+  }
 
-    if (parsed.includeEssay) {
-      const { data: themes } = await supabase
+  if (parsed.includeEssay && parsed.mode !== "oficial_dia1" && parsed.mode !== "oficial_dia2") {
+    let query = supabase
+      .from("essay_themes")
+      .select("id, title, source_type, supporting_texts_json");
+    if (parsed.essaySource === "inedito" || parsed.essaySource === "oficial") {
+      query = query.eq("source_type", parsed.essaySource);
+    }
+    let { data: themes } = await query;
+
+    if (!themes || themes.length === 0) {
+      const fallback = await supabase
         .from("essay_themes")
-        .select("id, title, supporting_texts_json");
+        .select("id, title, source_type, supporting_texts_json");
+      themes = fallback.data;
+    }
 
-      if (themes && themes.length > 0) {
-        const pickedTheme = themes[Math.floor(Math.random() * themes.length)];
-        customEssayTheme = pickedTheme.title ?? null;
-        customEssaySupportingTexts = Array.isArray(pickedTheme.supporting_texts_json)
-          ? pickedTheme.supporting_texts_json
-          : [];
-      } else {
-        customEssayTheme =
-          "Desafios para a valorização da educação e inclusão digital no Brasil contemporâneo";
-        customEssaySupportingTexts = [];
-      }
+    if (themes && themes.length > 0) {
+      const pickedTheme = themes[Math.floor(Math.random() * themes.length)];
+      customEssayTheme = pickedTheme.title ?? null;
+      customEssaySupportingTexts = Array.isArray(pickedTheme.supporting_texts_json)
+        ? pickedTheme.supporting_texts_json
+        : [];
+    } else {
+      customEssayTheme =
+        "Desafios para a valorização da educação e inclusão digital no Brasil contemporâneo";
+      customEssaySupportingTexts = [];
     }
   }
 

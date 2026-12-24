@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import katex from "katex";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Layers,
@@ -27,7 +28,7 @@ export interface FormulaItem {
   common_trap: string;
 }
 
-type FormulaLevel = "Essencial" | "Intermediário" | "Avançado";
+type FormulaLevel = "Fácil" | "Médio" | "Difícil";
 
 const CORE_DISCIPLINES = ["Matemática", "Física", "Química", "Biologia"] as const;
 const DISCIPLINE_OPTIONS = [
@@ -38,8 +39,13 @@ const DISCIPLINE_OPTIONS = [
   "Biologia",
   "Outras",
 ] as const;
-const LEVEL_OPTIONS = ["Todos", "Essencial", "Intermediário", "Avançado"] as const;
-const PAGE_SIZE = 6;
+const LEVEL_OPTIONS = ["Todos", "Fácil", "Médio", "Difícil"] as const;
+const LEVEL_ORDER: Record<FormulaLevel, number> = {
+  "Fácil": 0,
+  "Médio": 1,
+  "Difícil": 2,
+};
+const PAGE_SIZE = 9;
 
 function normalizeDisc(d: string): string {
   const clean = d.trim();
@@ -71,9 +77,9 @@ function classifyFormulaLevel(f: FormulaItem): FormulaLevel {
     score += 1;
   }
 
-  if (score >= 4) return "Avançado";
-  if (score >= 2) return "Intermediário";
-  return "Essencial";
+  if (score >= 4) return "Difícil";
+  if (score >= 2) return "Médio";
+  return "Fácil";
 }
 
 function KatexBlock({ latex, display = true }: { latex: string; display?: boolean }) {
@@ -102,6 +108,7 @@ export function FormulasCatalog({ formulas }: { formulas: FormulaItem[] }) {
   const [level, setLevel] = useState<string>("Todos");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
+  const [expandedVars, setExpandedVars] = useState<Set<string>>(() => new Set());
 
   // Flashcard study mode
   const [flashcardMode, setFlashcardMode] = useState(false);
@@ -130,17 +137,23 @@ export function FormulasCatalog({ formulas }: { formulas: FormulaItem[] }) {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return enriched.filter((f) => {
-      if (discipline !== "Todas" && f.normDiscipline !== discipline) return false;
-      if (topic !== "Todos" && f.topic !== topic) return false;
-      if (level !== "Todos" && f.level !== level) return false;
-      if (!q) return true;
-      return (
-        f.title.toLowerCase().includes(q) ||
-        f.topic.toLowerCase().includes(q) ||
-        f.when_to_use.toLowerCase().includes(q)
+    return enriched
+      .filter((f) => {
+        if (discipline !== "Todas" && f.normDiscipline !== discipline) return false;
+        if (topic !== "Todos" && f.topic !== topic) return false;
+        if (level !== "Todos" && f.level !== level) return false;
+        if (!q) return true;
+        return (
+          f.title.toLowerCase().includes(q) ||
+          f.topic.toLowerCase().includes(q) ||
+          f.when_to_use.toLowerCase().includes(q)
+        );
+      })
+      .sort(
+        (a, b) =>
+          LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] ||
+          a.title.localeCompare(b.title, "pt-BR"),
       );
-    });
   }, [enriched, discipline, topic, level, query]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -311,64 +324,43 @@ export function FormulasCatalog({ formulas }: { formulas: FormulaItem[] }) {
 
   return (
     <div className="h-full flex flex-col gap-3 p-4 sm:p-5 max-w-7xl mx-auto overflow-hidden">
-      {/* Row 1: Discipline + Search + Flashcard CTA */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1">
+      {/* Single clean standardized filter bar (all controls h-9) */}
+      <div className="shrink-0 flex flex-wrap items-center gap-2 rounded-xl border border-border/80 bg-card px-3 py-2">
+        <select
+          aria-label="Disciplina"
+          value={discipline}
+          onChange={(e) => {
+            setDiscipline(e.target.value);
+            setTopic("Todos");
+            setPage(0);
+          }}
+          className="h-9 rounded-lg border border-input bg-background text-foreground px-2.5 text-xs"
+        >
           {DISCIPLINE_OPTIONS.map((d) => (
-            <button
-              key={d}
-              type="button"
-              onClick={() => {
-                setDiscipline(d);
-                setTopic("Todos");
-                setPage(0);
-              }}
-              className={cn(
-                "h-8 px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer",
-                discipline === d
-                  ? "bg-primary text-primary-foreground border-primary"
-                  : "bg-card text-muted-foreground border-border hover:text-foreground",
-              )}
-            >
-              {d}
-            </button>
+            <option key={d} value={d}>
+              {d === "Todas" ? "Todas Disciplinas" : d}
+            </option>
           ))}
-        </div>
+        </select>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <div className="relative flex-1 sm:w-56">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(0);
-              }}
-              placeholder="Buscar fórmula..."
-              className="pl-8 h-8 text-xs"
-            />
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={filtered.length === 0}
-            onClick={() => {
-              setFcIndex(0);
-              setFcFlipped(false);
-              setFlashcardMode(true);
-            }}
-            className="shrink-0"
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Estudar em Flashcards</span>
-          </Button>
-        </div>
-      </div>
+        <select
+          aria-label="Assunto"
+          value={topic}
+          onChange={(e) => {
+            setTopic(e.target.value);
+            setPage(0);
+          }}
+          className="h-9 max-w-[200px] rounded-lg border border-input bg-background text-foreground px-2.5 text-xs"
+        >
+          <option value="Todos">Todos Assuntos</option>
+          {availableTopics.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
 
-      {/* Row 2: Level filter + Topic chips */}
-      <div className="shrink-0 flex flex-wrap items-center gap-2">
-        <div className="inline-flex items-center gap-1 rounded-lg bg-muted/70 p-0.5 shrink-0">
+        <div className="h-9 inline-flex items-center gap-0.5 rounded-lg bg-muted/70 p-1 shrink-0">
           {LEVEL_OPTIONS.map((lvl) => (
             <button
               key={lvl}
@@ -378,7 +370,7 @@ export function FormulasCatalog({ formulas }: { formulas: FormulaItem[] }) {
                 setPage(0);
               }}
               className={cn(
-                "h-7 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                "h-7 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer",
                 level === lvl
                   ? "bg-background text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -389,57 +381,52 @@ export function FormulasCatalog({ formulas }: { formulas: FormulaItem[] }) {
           ))}
         </div>
 
-        <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto folio-scroll pb-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              setTopic("Todos");
+        <div className="relative flex-1 min-w-[180px]">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
               setPage(0);
             }}
-            className={cn(
-              "h-7 px-2.5 rounded-lg border text-[11px] shrink-0 transition-colors cursor-pointer",
-              topic === "Todos"
-                ? "border-primary bg-primary/15 text-primary font-medium"
-                : "border-border text-muted-foreground hover:text-foreground",
-            )}
-          >
-            Todos assuntos
-          </button>
-          {availableTopics.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => {
-                setTopic(t);
-                setPage(0);
-              }}
-              className={cn(
-                "h-7 px-2.5 rounded-lg border text-[11px] shrink-0 transition-colors cursor-pointer",
-                topic === t
-                  ? "border-primary bg-primary/15 text-primary font-medium"
-                  : "border-border text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {t}
-            </button>
-          ))}
+            placeholder="Buscar fórmula..."
+            className="pl-8 h-9 text-xs"
+          />
         </div>
+
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={filtered.length === 0}
+          onClick={() => {
+            setFcIndex(0);
+            setFcFlipped(false);
+            setFlashcardMode(true);
+          }}
+          className="h-9 shrink-0 px-3 text-xs"
+        >
+          <Layers className="w-3.5 h-3.5" />
+          <span>Praticar Flashcards</span>
+        </Button>
       </div>
 
-      {/* Fixed 6-card paginated grid */}
-      <div className="flex-1 min-h-0 overflow-hidden">
+      {/* 9-card paginated grid with natural card height */}
+      <div className="flex-1 min-h-0 overflow-y-auto folio-scroll pr-1">
         {paged.length === 0 ? (
-          <div className="h-full rounded-xl border border-border bg-card flex items-center justify-center text-sm text-muted-foreground">
+          <div className="h-full rounded-xl border border-border bg-card flex items-center justify-center text-sm text-muted-foreground p-10">
             Nenhuma fórmula encontrada para os filtros selecionados.
           </div>
         ) : (
-          <div className="h-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 grid-rows-2 gap-3">
-            {paged.map((f) => (
-              <div
-                key={f.id}
-                className="rounded-xl border border-border bg-card p-4 flex flex-col justify-between gap-2 overflow-hidden"
-              >
-                <div className="space-y-1.5 min-h-0">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
+            {paged.map((f) => {
+              const vars = Array.isArray(f.variables_json) ? f.variables_json : [];
+              const varsOpen = expandedVars.has(f.id);
+              return (
+                <div
+                  key={f.id}
+                  className="rounded-xl border border-border/75 bg-card p-3.5 flex flex-col gap-2"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground truncate">
                       {f.discipline} · {f.topic}
@@ -447,11 +434,11 @@ export function FormulasCatalog({ formulas }: { formulas: FormulaItem[] }) {
                     <span
                       className={cn(
                         "font-mono text-[10px] px-1.5 py-0.5 rounded shrink-0",
-                        f.level === "Avançado"
+                        f.level === "Difícil"
                           ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                          : f.level === "Intermediário"
+                          : f.level === "Médio"
                             ? "bg-primary/15 text-primary"
-                            : "bg-secondary text-secondary-foreground",
+                            : "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
                       )}
                     >
                       {f.level}
@@ -462,26 +449,63 @@ export function FormulasCatalog({ formulas }: { formulas: FormulaItem[] }) {
                     {f.title}
                   </h3>
 
-                  <div className="rounded-lg border border-border/70 bg-secondary/40 px-2.5 py-1.5 text-center text-foreground">
+                  <div className="rounded-lg border border-border/60 bg-secondary/40 px-3 py-2 text-center text-foreground">
                     <KatexBlock latex={f.latex} />
                   </div>
-                </div>
 
-                <div className="space-y-1 text-xs min-h-0">
                   {f.when_to_use && (
-                    <p className="text-muted-foreground line-clamp-2 leading-snug">
+                    <p className="text-xs text-muted-foreground line-clamp-1 leading-snug">
                       <strong className="text-foreground">Uso: </strong>
                       {f.when_to_use}
                     </p>
                   )}
-                  {f.common_trap && (
-                    <p className="text-amber-700 dark:text-amber-300 line-clamp-1 text-[11px]">
-                      <strong>Atenção:</strong> {f.common_trap}
-                    </p>
+
+                  {vars.length > 0 && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedVars((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(f.id)) next.delete(f.id);
+                            else next.add(f.id);
+                            return next;
+                          })
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-mono text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        <ChevronDown
+                          className={cn(
+                            "w-3 h-3 transition-transform",
+                            varsOpen && "rotate-180",
+                          )}
+                        />
+                        <span>Variáveis ({vars.length})</span>
+                      </button>
+
+                      {varsOpen && (
+                        <div className="mt-1.5 space-y-1 text-[11px]">
+                          {vars.map((v, idx) => (
+                            <div
+                              key={idx}
+                              className="flex items-center justify-between gap-2 rounded bg-secondary/40 px-2 py-1"
+                            >
+                              <span className="font-mono text-primary shrink-0">
+                                <KatexBlock latex={v.symbol} display={false} />
+                              </span>
+                              <span className="text-muted-foreground truncate">
+                                {v.meaning}
+                                {v.unit ? ` (${v.unit})` : ""}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

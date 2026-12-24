@@ -46,6 +46,26 @@ export interface BookletStroke {
   points: BookletStrokePoint[];
 }
 
+export interface FlashcardDeckSummary {
+  discipline: string;
+  area: string;
+  total_cards: number;
+  topics_count: number;
+}
+
+export interface WritingProfile {
+  essayCount: number;
+  avgTotal: number;
+  averages: { c1: number; c2: number; c3: number; c4: number; c5: number };
+  strongest: { key: "c1" | "c2" | "c3" | "c4" | "c5"; label: string; score: number };
+  weakest: { key: "c1" | "c2" | "c3" | "c4" | "c5"; label: string; score: number };
+  keepDoing: string[];
+  fixFirst: string[];
+  repeatedConnectives: Array<{ term: string; count: number }>;
+  personalizedTips: string[];
+  updatedAt: string;
+}
+
 export interface WorkspaceProfile {
   id: string;
   full_name: string;
@@ -70,6 +90,7 @@ export interface WorkspaceProfile {
   target_score_mt: number | null;
   target_score_essay: number | null;
   self_assessment_json: SelfAssessmentMap | null;
+  writing_profile_json: WritingProfile | null;
 }
 
 export interface WorkspaceUserAnswerSummary {
@@ -90,6 +111,8 @@ export interface ActiveSimulationBanner {
   remaining_seconds: number;
   started_at: string;
   exam_title: string | null;
+  answered_count?: number;
+  total_questions?: number;
 }
 
 export interface WorkspaceBootstrapData {
@@ -128,6 +151,8 @@ export interface WorkspaceBootstrapData {
     dueItems: ReviewItem[];
     errorEntries: ErrorEntry[];
     sampleFlashcards: GlobalFlashcard[];
+    flashcardDecks: FlashcardDeckSummary[];
+    queuedFlashcardIds: string[];
     formulas: FormulaItem[];
   };
   simulados: {

@@ -118,8 +118,16 @@ export async function POST(request: Request) {
     const base64Data = Buffer.from(bytes).toString("base64");
     const ai = getGeminiClient();
 
-    const prompt =
-      "Transcreva fielmente, palavra por palavra, o texto manuscrito desta folha de redação do ENEM em português. Preserve a divisão em parágrafos (use uma linha em branco entre parágrafos), mantenha a ortografia e pontuação exatamente como escritas pelo candidato (sem corrigir erros), ignore números de linha impressos na margem e cabeçalhos do INEP, e retorne APENAS o texto transcrito sem comentários adicionais. Caso alguma palavra esteja completamente ilegível, sinalize como [ilegível].";
+    const prompt = [
+      "Você é um especialista em OCR de folhas manuscritas de redação do ENEM (incluindo letra cursiva difícil, rasuras e marcações de margem).",
+      "Transcreva linha por linha o texto manuscrito desta imagem em português do Brasil.",
+      "Regras estritas:",
+      "1. Preserve fielmente a grafia, acentuação e pontuação originais do aluno (NÃO corrija erros ortográficos, gramaticais ou de concordância silenciosamente).",
+      "2. Preserve a divisão em parágrafos (separe cada parágrafo com uma linha em branco).",
+      "3. Ignore números de linha impressos na margem (01–30), códigos de barras e cabeçalhos oficiais do INEP.",
+      "4. Caso uma palavra esteja riscada pelo candidato, ignore-a; caso esteja ilegível, marque exatamente como [ilegível].",
+      "5. Retorne APENAS o texto transcrito, sem introduções, comentários ou formatação markdown.",
+    ].join("\n");
 
     const modelsToTry = ["gemini-4-hydrogen", "gemini-helium"] as const;
     let transcription = "";

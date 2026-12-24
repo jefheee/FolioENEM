@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 const FAQ_ITEMS = [
   {
-    q: "O Fólio funciona mesmo sem chave de IA configurada?",
+    q: "O FólioENEM funciona mesmo sem chave de IA configurada?",
     a: "Sim. Todo o núcleo pedagógico — Caderno Paginado com folheamento, banco de questões oficiais, revisão espaçada SM-2, importação de PDF/boletim do INEP, folha oficial de redação de 30 linhas com rubrica C1–C5 e Simulador de Ingresso (SiSU, ProUni, FIES, UDESC) — roda 100% de forma determinística sem depender de IA.",
   },
   {
@@ -15,7 +15,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Os pesos e notas de corte do meu curso-alvo são reais?",
-    a: "Sim. Ao escolher seu curso e UF, o Fólio consulta o catálogo oficial de cursos e calcula automaticamente os pesos médios por área (LC, CH, CN, MT e Redação) e a nota de corte de referência para orientar suas recomendações diárias.",
+    a: "Sim. Ao escolher seu curso e UF, o FólioENEM consulta o catálogo oficial de cursos e calcula automaticamente os pesos médios por área (LC, CH, CN, MT e Redação) e a nota de corte de referência para orientar suas recomendações diárias.",
   },
   {
     q: "O Caderno Paginado é fiel à prova impressa do ENEM?",

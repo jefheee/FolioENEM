@@ -7,6 +7,7 @@ import {
   buildLocalSelfEvaluation,
   type CompetencyLevelScore,
 } from "@/lib/pedagogy/essay-local-analyzer";
+import { recalculateUserWritingProfile } from "@/lib/pedagogy/writing-profile";
 
 const SaveEssaySchema = z.object({
   essayId: z.string().uuid().optional().nullable(),
@@ -16,6 +17,7 @@ const SaveEssaySchema = z.object({
   draftText: z.string().max(8000),
   finalText: z.string().max(8000),
   lineCount: z.number().int().min(0).max(60),
+  origin: z.string().trim().max(40).optional().nullable(),
 });
 
 export async function saveEssayDraft(input: z.infer<typeof SaveEssaySchema>) {
@@ -34,6 +36,7 @@ export async function saveEssayDraft(input: z.infer<typeof SaveEssaySchema>) {
     draft_text: parsed.draftText,
     final_text: parsed.finalText,
     line_count: parsed.lineCount,
+    origin: parsed.origin ?? "studio",
     status: "draft" as const,
   };
 
@@ -119,6 +122,7 @@ export async function saveEssaySelfEvaluation(input: SaveEssaySelfEvaluationInpu
     line_count: parsed.lineCount ?? evaluation.metrics.estimatedLines,
     status: "graded" as const,
     evaluation_mode: "self" as const,
+    grader_engine: "manual" as const,
     total_score: evaluation.totalScore,
     c1_score: parsed.scores.c1,
     c2_score: parsed.scores.c2,
@@ -148,6 +152,11 @@ export async function saveEssaySelfEvaluation(input: SaveEssaySelfEvaluationInpu
     savedId = data.id;
   }
 
+  const writingProfile = await recalculateUserWritingProfile(
+    supabase,
+    user.id,
+  ).catch(() => null);
+
   revalidatePath("/redacao");
   revalidatePath("/dashboard");
 
@@ -155,5 +164,99 @@ export async function saveEssaySelfEvaluation(input: SaveEssaySelfEvaluationInpu
     essayId: savedId,
     totalScore: evaluation.totalScore,
     evaluation,
+    writingProfile,
+  };
+}
+
+const SaveManualAdjustmentSchema = z.object({
+  essayId: z.string().uuid().optional().nullable(),
+  themeTitle: z.string().trim().min(3).max(400),
+  finalText: z.string().trim().min(1).max(12000),
+  lineCount: z.number().int().min(0).max(60).optional(),
+  scores: z.object({
+    c1: CompetencyLevelSchema,
+    c2: CompetencyLevelSchema,
+    c3: CompetencyLevelSchema,
+    c4: CompetencyLevelSchema,
+    c5: CompetencyLevelSchema,
+  }),
+  notes: z.string().max(2000).optional(),
+});
+
+export async function saveEssayManualAdjustment(
+  input: z.infer<typeof SaveManualAdjustmentSchema>,
+) {
+  const parsed = SaveManualAdjustmentSchema.parse(input);
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Não autenticado.");
+
+  const totalScore =
+    parsed.scores.c1 +
+    parsed.scores.c2 +
+    parsed.scores.c3 +
+    parsed.scores.c4 +
+    parsed.scores.c5;
+
+  const lineCount =
+    parsed.lineCount ?? Math.max(1, Math.ceil(parsed.finalText.length / 70));
+
+  const manualFeedback = {
+    source: "manual",
+    totalScore,
+    scores: parsed.scores,
+    notes: parsed.notes?.trim() ?? "",
+    updatedAt: new Date().toISOString(),
+  };
+
+  const payload = {
+    user_id: user.id,
+    theme_title: parsed.themeTitle,
+    final_text: parsed.finalText,
+    line_count: lineCount,
+    status: "graded" as const,
+    evaluation_mode: "self" as const,
+    grader_engine: "manual" as const,
+    total_score: totalScore,
+    c1_score: parsed.scores.c1,
+    c2_score: parsed.scores.c2,
+    c3_score: parsed.scores.c3,
+    c4_score: parsed.scores.c4,
+    c5_score: parsed.scores.c5,
+    ai_feedback_json: manualFeedback,
+  };
+
+  let savedId = parsed.essayId ?? null;
+  if (savedId) {
+    const { error } = await supabase
+      .from("essays")
+      .update(payload)
+      .eq("id", savedId)
+      .eq("user_id", user.id);
+    if (error) throw new Error("Não foi possível salvar o ajuste manual.");
+  } else {
+    const { data, error } = await supabase
+      .from("essays")
+      .insert(payload)
+      .select("id")
+      .single();
+    if (error || !data) throw new Error("Não foi possível salvar o ajuste manual.");
+    savedId = data.id;
+  }
+
+  const writingProfile = await recalculateUserWritingProfile(
+    supabase,
+    user.id,
+  ).catch(() => null);
+
+  revalidatePath("/redacao");
+  revalidatePath("/dashboard");
+
+  return {
+    essayId: savedId,
+    totalScore,
+    writingProfile,
   };
 }

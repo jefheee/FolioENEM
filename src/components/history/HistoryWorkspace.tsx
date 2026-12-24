@@ -36,6 +36,8 @@ import {
   type UserScoreGoals,
 } from "@/components/history/HistoryCharts";
 import { EssayImageViewerModal } from "@/components/history/EssayImageViewerModal";
+import { ExternalEssayDnaPanel } from "@/components/history/ExternalEssayDnaPanel";
+import { useWorkspace } from "@/lib/store/workspace-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -171,6 +173,7 @@ export function HistoryWorkspace({
   aiEnabled: boolean;
 }) {
   const router = useRouter();
+  const { patchWritingProfile } = useWorkspace();
   const formRef = useRef<HTMLDivElement | null>(null);
 
   const [history, setHistory] = useState<HistoryRecordView[]>(initialHistory);
@@ -358,7 +361,7 @@ export function HistoryWorkspace({
         throw new Error("Informe um ano válido do ENEM (entre 2009 e 2030).");
       }
 
-      const { history: savedRecord } = await upsertExamHistory({
+      const { history: savedRecord, writingProfile } = await upsertExamHistory({
         year: yearNum,
         registrationNumber: form.registrationNumber.trim() || null,
         languageChoice: form.languageChoice,
@@ -386,6 +389,9 @@ export function HistoryWorkspace({
         );
         return [normalized, ...filtered].sort((a, b) => b.year - a.year);
       });
+      if (writingProfile !== undefined) {
+        patchWritingProfile(writingProfile);
+      }
       setSelectedId(normalized.id);
       setForm(recordToForm(normalized, preferredLanguage));
       setSaveMessage(`ENEM ${normalized.year} salvo no seu histórico.`);
@@ -729,7 +735,7 @@ export function HistoryWorkspace({
               Nenhuma edição registrada ainda
             </h2>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Ao cadastrar uma ou mais edições anteriores do ENEM, o Fólio compara
+              Ao cadastrar uma ou mais edições anteriores do ENEM, o FólioENEM compara
               suas notas reais com suas metas, destaca competências abaixo de 160
               na redação e calibra seu Radar de Prioridades.
             </p>
@@ -1552,6 +1558,9 @@ export function HistoryWorkspace({
           </form>
         )}
       </section>
+
+      {/* DNA de Escrita & Cadastro de Rascunho Externo / Redação Anterior */}
+      <ExternalEssayDnaPanel aiEnabled={aiEnabled} />
 
       {/* Modal com zoom para folha de redação */}
       <EssayImageViewerModal

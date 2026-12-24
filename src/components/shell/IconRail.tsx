@@ -14,6 +14,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { FolioMark } from "@/components/shared/FolioLogo";
 import { cn } from "@/lib/utils";
 
 const RAIL_ITEMS: Array<{
@@ -48,14 +49,14 @@ export function IconRail() {
                 <button
                   type="button"
                   onClick={() => navigate("home")}
-                  aria-label="Fólio — Início"
-                  className="size-9 rounded-xl bg-primary/15 border border-primary/30 text-primary font-heading font-bold text-base flex items-center justify-center hover:bg-primary/25 transition-colors cursor-pointer"
+                  aria-label="FólioENEM — Início"
+                  className="size-9 rounded-xl flex items-center justify-center hover:opacity-90 transition-opacity cursor-pointer"
                 />
               }
             >
-              F
+              <FolioMark size={28} />
             </TooltipTrigger>
-            <TooltipContent side="right">Fólio</TooltipContent>
+            <TooltipContent side="right">FólioENEM</TooltipContent>
           </Tooltip>
 
           <nav className="flex flex-col items-center gap-1.5 pt-2">

@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/shared/ThemeProvider";
@@ -24,9 +24,21 @@ const jetbrains = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Fólio",
+  title: {
+    default: "FólioENEM",
+    template: "%s · FólioENEM",
+  },
   description:
-    "Plataforma de estudo para o ENEM com acervo oficial 2009–2026 (Regular, PPL e Digital), Caderno Oficial com caneta e zoom reais, revisão espaçada SM-2, notas de corte e folha oficial de redação.",
+    "Plataforma editorial FólioENEM de preparação para o ENEM com acervo oficial 2009–2026 (Regular, PPL e Digital), Caderno Oficial com caneta e zoom reais, revisão espaçada SM-2, notas de corte e folha oficial de redação com corretor C1–C5.",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icons/icon-192.png",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#1450F5",
 };
 
 export default function RootLayout({

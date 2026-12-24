@@ -422,7 +422,7 @@ export function AdmissionWorkspace({
               </CardTitle>
               <CardDescription>
                 Alterne em 1 clique entre seu histórico oficial, simulados do
-                Fólio ou simulação livre.
+                FólioENEM ou simulação livre.
               </CardDescription>
             </div>
             <div className="flex flex-wrap gap-1.5 rounded-lg bg-muted p-1">
@@ -448,7 +448,7 @@ export function AdmissionWorkspace({
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                Meus Simulados no Fólio
+                Meus Simulados no FólioENEM
               </button>
               <button
                 type="button"
@@ -577,7 +577,7 @@ export function AdmissionWorkspace({
               ) : (
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-sm text-muted-foreground">
-                    Conclua um simulado no Fólio para projetar sua TRI aqui.
+                    Conclua um simulado no FólioENEM para projetar sua TRI aqui.
                   </p>
                   <div className="flex gap-2">
                     <Link

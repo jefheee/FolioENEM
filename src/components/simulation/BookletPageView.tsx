@@ -102,7 +102,6 @@ export function BookletPageView({
   annotationLayer,
 }: BookletPageViewProps) {
   const palette = isPaper ? theme.paper : theme.blackout;
-  const isEven = page.pageNumber % 2 === 0;
   const code = `${theme.codePrefix}${page.pageNumber}`;
   const dayLabel = day === 1 ? "1º DIA" : "2º DIA";
   const footerArea = getFooterAreaLabel(page, day);
@@ -118,22 +117,14 @@ export function BookletPageView({
     >
       {annotationLayer}
 
-      {/* Top Alternating Header */}
+      {/* Top Official Header: enem{ano} + Exame Nacional do Ensino Médio (left) and Barcode (right) */}
       <header
         className={cn(
           "flex items-center justify-between gap-2 pb-1.5 mb-2.5 border-b-2 shrink-0",
           palette.questionUnderline,
-          isEven ? "flex-row" : "flex-row-reverse",
         )}
       >
-        <MiniBarcode code={code} />
-
-        <div
-          className={cn(
-            "flex items-baseline gap-1.5",
-            isEven ? "text-right" : "text-left",
-          )}
-        >
+        <div className="flex items-baseline gap-1.5 text-left">
           <div className="flex items-baseline">
             <span
               className={cn(
@@ -151,6 +142,8 @@ export function BookletPageView({
             Exame Nacional do Ensino Médio
           </span>
         </div>
+
+        <MiniBarcode code={code} />
       </header>
 
       {/* Scroll-safe Inner Content (only scrolls if fontScale is bumped high) */}
@@ -504,17 +497,12 @@ export function BookletPageView({
       </div>
 
       {/* Bottom Official Footer */}
-      <footer
-        className={cn(
-          "mt-2 pt-1.5 border-t border-border/70 flex items-center justify-between gap-2 text-[9px] uppercase tracking-wider text-muted-foreground shrink-0",
-          isEven ? "flex-row" : "flex-row-reverse",
-        )}
-      >
-        <span className="font-mono font-bold text-foreground">
-          {page.pageNumber}
-        </span>
+      <footer className="mt-2 pt-1.5 border-t border-dotted border-border/80 flex items-center justify-between gap-2 text-[9px] uppercase tracking-wider text-muted-foreground shrink-0">
         <span className="truncate">
           {footerArea} · {dayLabel} · CADERNO {theme.cadernoNumber} · {theme.label}
+        </span>
+        <span className="font-mono font-bold text-foreground shrink-0">
+          {page.pageNumber}
         </span>
       </footer>
     </div>
