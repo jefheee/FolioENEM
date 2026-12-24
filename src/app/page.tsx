@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { INEP_OFFICIAL_LINKS } from "@/lib/inep-links";
 import { GoogleSignInButton } from "@/components/shared/GoogleSignInButton";
 import { LandingPreview } from "@/components/landing/LandingPreview";
 import { buttonVariants } from "@/components/ui/button";
@@ -13,34 +14,6 @@ interface CatalogStats {
   essay_themes_count: number;
   reference_essays_count: number;
 }
-
-const INEP_OFFICIAL_LINKS = [
-  {
-    title: "Página do Participante",
-    description: "Notas, cartão de confirmação, folha de redação e vista pedagógica",
-    href: "https://enem.inep.gov.br/participante/#!/",
-  },
-  {
-    title: "Provas e Gabaritos",
-    description: "Cadernos oficiais e gabaritos definitivos publicados pelo INEP",
-    href: "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enem/provas-e-gabaritos",
-  },
-  {
-    title: "Cartilha da Redação",
-    description: "Critérios oficiais das cinco competências e redações de referência",
-    href: "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enem",
-  },
-  {
-    title: "Editais e Cronograma",
-    description: "Datas de inscrição, aplicação, reaplicação e divulgação de resultados",
-    href: "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enem",
-  },
-  {
-    title: "Use sua Nota — SISU/ProUni/FIES",
-    description: "Programas oficiais de acesso ao ensino superior com a nota do ENEM",
-    href: "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enem",
-  },
-] as const;
 
 async function fetchCatalogStats(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -87,12 +60,7 @@ async function fetchCatalogStats(
   };
 }
 
-export default async function HomePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ auth?: string }>;
-}) {
-  const params = await searchParams;
+export default async function HomePage() {
   const supabase = await createClient();
 
   const [
@@ -178,16 +146,6 @@ export default async function HomePage({
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-5 py-12 sm:py-20 space-y-20">
-        {params.auth === "required" && !user && (
-          <div className="border border-primary/40 bg-primary/10 rounded-lg px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-4">
-            <span>
-              Entre com sua conta Google para acessar o painel de estudos,
-              histórico do participante, simulados e revisão espaçada.
-            </span>
-            <GoogleSignInButton size="sm" />
-          </div>
-        )}
-
         {/* Hero Editorial */}
         <section className="space-y-12">
           <div className="max-w-3xl space-y-6">
@@ -196,10 +154,11 @@ export default async function HomePage({
               oficial.
             </h1>
             <p className="text-base sm:text-lg text-muted-foreground max-w-2xl leading-relaxed">
-              Acervo oficial de 2009 a 2026 (Regular, PPL e Digital), simulados
-              em duas colunas com Modo Papel, histórico das suas edições com
-              Vista Pedagógica C1–C5 e folha oficial de redação de 30 linhas —
-              tudo funcional sem depender de IA.
+              Acervo oficial de 2009 a 2026 (Regular, PPL e Digital), Caderno
+              Paginado com Folheamento fiel à prova impressa 2026, Simulador de
+              Ingresso (SiSU, ProUni, UDESC e Cotas), Vista Pedagógica C1–C5 e
+              folha oficial de redação de 30 linhas — tudo funcional sem depender
+              de IA.
             </p>
             <div className="pt-1">
               {user ? (
@@ -242,17 +201,17 @@ export default async function HomePage({
           </div>
         </section>
 
-        {/* Seção Interativa dos 4 Pilares Reais */}
+        {/* Seção Interativa dos 5 Pilares Reais */}
         <section id="pilares" className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div className="space-y-1.5 max-w-2xl">
               <h2 className="font-serif text-2xl sm:text-3xl font-medium tracking-tight">
-                Quatro pilares construídos sobre a prova real
+                Cinco pilares construídos sobre a prova real
               </h2>
               <p className="text-sm text-muted-foreground leading-relaxed">
-                Explore cada etapa da rotina no Fólio. O núcleo pedagógico roda
-                integralmente sobre o acervo oficial e o seu histórico — com IA
-                apenas como camada complementar opcional.
+                Explore cada etapa da rotina no Fólio — do caderno paginado com
+                folheamento à simulação de notas de corte no SiSU, ProUni e
+                UDESC. O núcleo pedagógico roda 100% sem IA.
               </p>
             </div>
             <span className="font-mono text-xs text-muted-foreground shrink-0">
@@ -280,7 +239,7 @@ export default async function HomePage({
             </div>
           </div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
             {INEP_OFFICIAL_LINKS.map((item) => (
               <a
                 key={item.title}
@@ -300,9 +259,14 @@ export default async function HomePage({
                     {item.description}
                   </p>
                 </div>
-                <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                  inep.gov.br
-                </span>
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/60">
+                  <span className="text-[10px] text-muted-foreground">
+                    {item.category}
+                  </span>
+                  <span className="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground border border-border">
+                    {item.domain}
+                  </span>
+                </div>
               </a>
             ))}
           </div>
@@ -324,6 +288,12 @@ export default async function HomePage({
             </Link>
             <Link href="/redacao" className="hover:text-foreground transition-colors">
               Redação
+            </Link>
+            <Link href="/ingresso" className="hover:text-foreground transition-colors">
+              Ingresso & Cortes
+            </Link>
+            <Link href="/guia" className="hover:text-foreground transition-colors">
+              Guia INEP
             </Link>
             <Link href="/formulas" className="hover:text-foreground transition-colors">
               Fórmulas

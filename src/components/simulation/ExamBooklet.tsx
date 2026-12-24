@@ -4,19 +4,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  BookOpen,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   CloudOff,
   Columns2,
   Eraser,
   Eye,
   EyeOff,
-  Flag,
+  FileText,
   Highlighter,
   LayoutGrid,
   Moon,
+  Palette,
   PenTool,
-  Scissors,
   Sun,
 } from "lucide-react";
 import {
@@ -25,9 +28,21 @@ import {
   sendSimulationErrorsToReview,
 } from "@/app/actions/simulation";
 import { AREA_LABELS, type EnemArea } from "@/lib/pedagogy/taxonomy";
+import {
+  paginateBooklet,
+  type BookletPage,
+  type BookletQuestion,
+  type EssaySupportingText,
+} from "@/lib/booklet/paginator";
+import {
+  BOOKLET_COLORS_BY_DAY,
+  getBookletTheme,
+  normalizeBookletThemeKey,
+  type BookletThemeKey,
+} from "@/lib/booklet/themes";
 import { useFolioTheme } from "@/components/shared/ThemeProvider";
-import { MarkdownMath } from "@/components/shared/MarkdownMath";
-import { QuestionImage } from "@/components/shared/QuestionImage";
+import { BookletCoverPage } from "@/components/simulation/BookletCoverPage";
+import { BookletPageView } from "@/components/simulation/BookletPageView";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,32 +51,22 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import "./booklet-flip.css";
 
-export interface BookletQuestion {
-  id: string;
-  number: number;
-  area: EnemArea;
-  discipline: string;
-  topic: string;
-  context_md: string;
-  statement_md: string;
-  alternatives_json: Array<{
-    letter: string;
-    text: string;
-    file: string | null;
-  }>;
-  correct_option: string | null;
-  is_annulled: boolean;
-  images_json: string[];
-}
+export type { BookletQuestion };
 
 export interface SimulationData {
   id: string;
@@ -72,7 +77,12 @@ export interface SimulationData {
   raw_score: number | null;
   estimated_tri_score: number | null;
   exam_title: string;
+  year?: number | null;
+  day?: number | null;
+  booklet_theme?: string | null;
+  cover_phrase?: string | null;
   essay_theme: string | null;
+  essay_supporting_texts_json?: EssaySupportingText[] | null;
   state_json: {
     questionIds: string[];
     answers: Record<string, string>;
@@ -82,6 +92,7 @@ export interface SimulationData {
     essayDraft?: string;
     essayFinal?: string;
     coherencePct?: number;
+    bookletTheme?: BookletThemeKey;
   };
 }
 
@@ -100,75 +111,75 @@ function estimateLines(text: string): number {
   }, 0);
 }
 
-/**
- * Aplica marcações <mark> de forma segura apenas em TextNodes dentro do container.
- */
-function applyTextHighlights(container: HTMLElement, phrases: string[]) {
-  if (phrases.length === 0) return;
-
-  for (const phrase of phrases) {
-    const clean = phrase.trim();
-    if (clean.length < 3) continue;
-
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-    const textNodes: Text[] = [];
-    let node = walker.nextNode();
-    while (node) {
-      const parent = node.parentElement;
-      if (
-        parent &&
-        parent.tagName !== "MARK" &&
-        !parent.closest(".katex") &&
-        node.nodeValue &&
-        node.nodeValue.includes(clean)
-      ) {
-        textNodes.push(node as Text);
-      }
-      node = walker.nextNode();
-    }
-
-    for (const textNode of textNodes) {
-      const text = textNode.nodeValue ?? "";
-      const pos = text.indexOf(clean);
-      if (pos === -1) continue;
-
-      const before = document.createTextNode(text.slice(0, pos));
-      const mark = document.createElement("mark");
-      mark.className =
-        "bg-amber-300/75 dark:bg-amber-400/35 text-foreground rounded-xs px-0.5";
-      mark.textContent = clean;
-      const after = document.createTextNode(text.slice(pos + clean.length));
-
-      const frag = document.createDocumentFragment();
-      if (before.nodeValue) frag.appendChild(before);
-      frag.appendChild(mark);
-      if (after.nodeValue) frag.appendChild(after);
-      textNode.parentNode?.replaceChild(frag, textNode);
-    }
-  }
-}
-
 export function ExamBooklet({
   simulation,
   questions,
+  initialThemeOverride,
 }: {
   simulation: SimulationData;
   questions: BookletQuestion[];
+  initialThemeOverride?: string | null;
 }) {
-  const { theme, toggleTheme } = useFolioTheme();
+  const { theme: folioTheme, toggleTheme } = useFolioTheme();
+  const isPaper = folioTheme === "paper";
+
+  const examDay: 1 | 2 =
+    simulation.day === 2 || simulation.mode === "oficial_dia2" ? 2 : 1;
+  const examYear = simulation.year ?? 2026;
+  const hasEssay =
+    simulation.mode === "oficial_dia1" || Boolean(simulation.essay_theme);
+
   const [status, setStatus] = useState(simulation.status);
-  const [idx, setIdx] = useState(0);
+  const [bookletColor, setBookletColor] = useState<BookletThemeKey>(() =>
+    normalizeBookletThemeKey(
+      initialThemeOverride ??
+        simulation.state_json.bookletTheme ??
+        simulation.booklet_theme,
+      examDay,
+    ),
+  );
+  const activeBookletTheme = useMemo(
+    () => getBookletTheme(bookletColor, examDay),
+    [bookletColor, examDay],
+  );
+
+  const paginated = useMemo(
+    () =>
+      paginateBooklet(questions, {
+        hasEssay,
+        essayTheme: simulation.essay_theme,
+        essaySupportingTexts: simulation.essay_supporting_texts_json,
+        day: examDay,
+      }),
+    [
+      questions,
+      hasEssay,
+      simulation.essay_theme,
+      simulation.essay_supporting_texts_json,
+      examDay,
+    ],
+  );
+
+  const [pageIndex, setPageIndex] = useState<number>(() => {
+    if (
+      simulation.mode === "oficial_dia1" &&
+      simulation.essay_order === "inicio" &&
+      paginated.essayProposalPageIndex !== null
+    ) {
+      return paginated.essayProposalPageIndex;
+    }
+    return 0;
+  });
+  const [flipDirection, setFlipDirection] = useState<"next" | "prev" | null>(null);
+  const [flipTick, setFlipTick] = useState(0);
+
+  const [spreadMode, setSpreadMode] = useState(false);
   const [twoColumns, setTwoColumns] = useState(true);
   const [fontSize, setFontSize] = useState<"sm" | "md" | "lg">("md");
   const [hideTimer, setHideTimer] = useState(false);
   const [highlighterOn, setHighlighterOn] = useState(false);
   const [essayTab, setEssayTab] = useState<"definitiva" | "rascunho">("definitiva");
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<"prova" | "redacao">(
-    simulation.mode === "oficial_dia1" && simulation.essay_order === "inicio"
-      ? "redacao"
-      : "prova",
-  );
 
   const [remaining, setRemaining] = useState(simulation.remaining_seconds);
   const [answers, setAnswers] = useState<Record<string, string>>(
@@ -183,10 +194,16 @@ export function ExamBooklet({
   const [highlights, setHighlights] = useState<Record<string, string[]>>(
     simulation.state_json.highlights ?? {},
   );
-  const [essayDraft, setEssayDraft] = useState(simulation.state_json.essayDraft ?? "");
-  const [essayFinal, setEssayFinal] = useState(simulation.state_json.essayFinal ?? "");
+  const [essayDraft, setEssayDraft] = useState(
+    simulation.state_json.essayDraft ?? "",
+  );
+  const [essayFinal, setEssayFinal] = useState(
+    simulation.state_json.essayFinal ?? "",
+  );
 
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveStatus, setSaveStatus] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
   const [finishing, setFinishing] = useState(false);
   const [results, setResults] = useState<{
     rawScore: number;
@@ -203,19 +220,80 @@ export function ExamBooklet({
   );
   const [sentErrorsCount, setSentErrorsCount] = useState<number | null>(null);
 
-  const proseRef = useRef<HTMLDivElement | null>(null);
   const remainingRef = useRef(remaining);
+  const touchStartX = useRef<number | null>(null);
 
   useEffect(() => {
     remainingRef.current = remaining;
   }, [remaining]);
 
-  const current = questions[idx] ?? null;
-  const currentHighlights = useMemo(
-    () => (current ? highlights[current.id] ?? [] : []),
-    [current, highlights],
+  const totalPages = paginated.pages.length;
+
+  const goToPage = useCallback(
+    (targetIdx: number, explicitDir?: "next" | "prev") => {
+      const clamped = Math.max(0, Math.min(totalPages - 1, targetIdx));
+      let aligned = clamped;
+      if (spreadMode && clamped > 0 && clamped % 2 === 0) {
+        aligned = clamped - 1;
+      }
+      if (aligned === pageIndex) return;
+      const dir = explicitDir ?? (aligned > pageIndex ? "next" : "prev");
+      setFlipDirection(dir);
+      setFlipTick((t) => t + 1);
+      setPageIndex(aligned);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    [pageIndex, spreadMode, totalPages],
   );
-  const highlightKey = currentHighlights.join("||");
+
+  const goNext = useCallback(() => {
+    if (spreadMode) {
+      if (pageIndex === 0) {
+        goToPage(1, "next");
+      } else {
+        goToPage(pageIndex + 2, "next");
+      }
+    } else {
+      goToPage(pageIndex + 1, "next");
+    }
+  }, [goToPage, pageIndex, spreadMode]);
+
+  const goPrev = useCallback(() => {
+    if (spreadMode) {
+      if (pageIndex <= 1) {
+        goToPage(0, "prev");
+      } else {
+        goToPage(pageIndex - 2, "prev");
+      }
+    } else {
+      goToPage(pageIndex - 1, "prev");
+    }
+  }, [goToPage, pageIndex, spreadMode]);
+
+  // Keyboard navigation (← / →)
+  useEffect(() => {
+    if (status !== "in_progress") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "TEXTAREA" ||
+          target.tagName === "INPUT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        goNext();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goPrev();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [status, goNext, goPrev]);
 
   const persistState = useCallback(async () => {
     if (status !== "in_progress") return;
@@ -228,6 +306,7 @@ export function ExamBooklet({
       highlights,
       essayDraft,
       essayFinal,
+      bookletTheme: bookletColor,
     };
     try {
       window.localStorage.setItem(
@@ -253,6 +332,7 @@ export function ExamBooklet({
     highlights,
     essayDraft,
     essayFinal,
+    bookletColor,
   ]);
 
   // Countdown timer when in_progress
@@ -264,7 +344,7 @@ export function ExamBooklet({
     return () => window.clearInterval(t);
   }, [status]);
 
-  // Debounced auto-save on any state change
+  // Debounced auto-save
   useEffect(() => {
     if (status !== "in_progress") return;
     const handle = window.setTimeout(() => {
@@ -273,7 +353,7 @@ export function ExamBooklet({
     return () => window.clearTimeout(handle);
   }, [persistState, status]);
 
-  // Periodic timer checkpoint every 30s so remaining time stays accurate
+  // Periodic timer checkpoint every 30s
   useEffect(() => {
     if (status !== "in_progress") return;
     const handle = window.setInterval(() => {
@@ -282,33 +362,61 @@ export function ExamBooklet({
     return () => window.clearInterval(handle);
   }, [persistState, status]);
 
-  // Apply text highlights to the current question prose safely after render
-  useEffect(() => {
-    if (!proseRef.current || currentHighlights.length === 0) return;
-    applyTextHighlights(proseRef.current, currentHighlights);
-  }, [current?.id, highlightKey, currentHighlights, viewMode]);
+  const selectOption = useCallback((qId: string, letter: string) => {
+    setAnswers((prev) => ({ ...prev, [qId]: letter }));
+  }, []);
 
-  const handleProseSelection = () => {
-    if (!highlighterOn || !current) return;
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed) return;
-    const text = sel.toString().trim();
-    if (text.length < 3 || text.length > 260) return;
-    if (proseRef.current && !proseRef.current.contains(sel.anchorNode)) return;
-
-    setHighlights((prev) => {
-      const existing = prev[current.id] ?? [];
-      if (existing.includes(text)) return prev;
-      return { ...prev, [current.id]: [...existing, text] };
+  const toggleCross = useCallback((qId: string, letter: string) => {
+    setCrossed((prev) => {
+      const list = prev[qId] ?? [];
+      const next = list.includes(letter)
+        ? list.filter((l) => l !== letter)
+        : [...list, letter];
+      return { ...prev, [qId]: next };
     });
-    sel.removeAllRanges();
-  };
+  }, []);
 
-  const clearCurrentHighlights = () => {
-    if (!current) return;
+  const toggleFlag = useCallback((qId: string) => {
+    setFlagged((prev) =>
+      prev.includes(qId) ? prev.filter((x) => x !== qId) : [...prev, qId],
+    );
+  }, []);
+
+  const addHighlight = useCallback((qId: string, text: string) => {
+    setHighlights((prev) => {
+      const existing = prev[qId] ?? [];
+      if (existing.includes(text)) return prev;
+      return { ...prev, [qId]: [...existing, text] };
+    });
+  }, []);
+
+  const currentPage = paginated.pages[pageIndex] ?? null;
+  const secondSpreadPage: BookletPage | null =
+    spreadMode && pageIndex > 0 ? (paginated.pages[pageIndex + 1] ?? null) : null;
+
+  const visibleQuestionIds = useMemo(() => {
+    const ids: string[] = [];
+    if (currentPage?.type === "questions") {
+      ids.push(...currentPage.allQuestions.map((q) => q.id));
+    }
+    if (secondSpreadPage?.type === "questions") {
+      ids.push(...secondSpreadPage.allQuestions.map((q) => q.id));
+    }
+    return ids;
+  }, [currentPage, secondSpreadPage]);
+
+  const visibleHighlightsCount = visibleQuestionIds.reduce(
+    (sum, id) => sum + (highlights[id]?.length ?? 0),
+    0,
+  );
+
+  const clearVisibleHighlights = () => {
+    if (visibleQuestionIds.length === 0) return;
     setHighlights((prev) => {
       const next = { ...prev };
-      delete next[current.id];
+      for (const id of visibleQuestionIds) {
+        delete next[id];
+      }
       return next;
     });
   };
@@ -321,22 +429,6 @@ export function ExamBooklet({
         : remaining <= 3600 && remaining > 3540
           ? "Falta 1 hora para o encerramento."
           : null;
-
-  const toggleCross = (qId: string, letter: string) => {
-    setCrossed((prev) => {
-      const list = prev[qId] ?? [];
-      const next = list.includes(letter)
-        ? list.filter((l) => l !== letter)
-        : [...list, letter];
-      return { ...prev, [qId]: next };
-    });
-  };
-
-  const toggleFlag = (qId: string) => {
-    setFlagged((prev) =>
-      prev.includes(qId) ? prev.filter((x) => x !== qId) : [...prev, qId],
-    );
-  };
 
   const handleFinish = async () => {
     setFinishing(true);
@@ -421,7 +513,10 @@ export function ExamBooklet({
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {areaBreakdown.map((b) => (
-            <div key={b.area} className="border border-border rounded-lg p-4 bg-card space-y-1">
+            <div
+              key={b.area}
+              className="border border-border rounded-lg p-4 bg-card space-y-1"
+            >
               <div className="font-mono text-xs text-muted-foreground">
                 {AREA_LABELS[b.area].name}
               </div>
@@ -441,7 +536,8 @@ export function ExamBooklet({
               Caderno de Erros &amp; Revisão Espaçada
             </h2>
             <p className="text-xs text-muted-foreground">
-              {wrongQuestions.length} questões erradas ou em branco podem ir direto para sua fila SM-2.
+              {wrongQuestions.length} questões erradas ou em branco podem ir direto
+              para sua fila SM-2.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -476,46 +572,83 @@ export function ExamBooklet({
     );
   }
 
+  const availableColors = BOOKLET_COLORS_BY_DAY[examDay];
+
+  const renderPage = (page: BookletPage) => {
+    if (page.type === "cover") {
+      return (
+        <BookletCoverPage
+          year={examYear}
+          day={examDay}
+          theme={activeBookletTheme}
+          isPaper={isPaper}
+          coverPhrase={simulation.cover_phrase}
+          examTitle={simulation.exam_title}
+          onStart={() => goToPage(1, "next")}
+        />
+      );
+    }
+
+    return (
+      <BookletPageView
+        page={page}
+        year={examYear}
+        day={examDay}
+        theme={activeBookletTheme}
+        isPaper={isPaper}
+        twoColumns={twoColumns}
+        fontSize={fontSize}
+        answers={answers}
+        crossed={crossed}
+        flagged={flagged}
+        highlighterOn={highlighterOn}
+        highlights={highlights}
+        essayTab={essayTab}
+        essayDraft={essayDraft}
+        essayFinal={essayFinal}
+        essayLines={essayLines}
+        onEssayTabChange={setEssayTab}
+        onEssayDraftChange={setEssayDraft}
+        onEssayFinalChange={setEssayFinal}
+        onSelectOption={selectOption}
+        onToggleCross={toggleCross}
+        onToggleFlag={toggleFlag}
+        onAddHighlight={addHighlight}
+      />
+    );
+  };
+
   return (
     <div className="min-h-[calc(100vh-3.5rem)] flex flex-col bg-background text-foreground">
       {/* Top Simulation Toolbar */}
-      <div className="border-b border-border bg-card px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 min-w-0">
-          <span className="font-serif font-medium text-sm text-foreground truncate max-w-[220px]">
+      <div className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <span className="font-serif font-medium text-sm text-foreground truncate max-w-[180px] sm:max-w-[240px]">
             {simulation.exam_title}
           </span>
-          {simulation.mode === "oficial_dia1" && (
-            <div className="flex items-center gap-1 rounded border border-border p-0.5 bg-background">
-              <button
-                type="button"
-                onClick={() => setViewMode("prova")}
-                className={cn(
-                  "px-2.5 py-1 rounded text-xs font-medium transition-colors",
-                  viewMode === "prova"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                Caderno ({answeredCount}/{questions.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("redacao")}
-                className={cn(
-                  "px-2.5 py-1 rounded text-xs font-medium inline-flex items-center gap-1 transition-colors",
-                  viewMode === "redacao"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <PenTool className="w-3 h-3" />
-                Redação ({essayLines}L)
-              </button>
-            </div>
+
+          {hasEssay && paginated.essayProposalPageIndex !== null && (
+            <Button
+              type="button"
+              variant={
+                currentPage?.type === "essay_proposal" ||
+                currentPage?.type === "essay_draft"
+                  ? "default"
+                  : "outline"
+              }
+              size="sm"
+              className="h-7 text-xs"
+              onClick={() =>
+                goToPage(paginated.essayProposalPageIndex ?? 0)
+              }
+            >
+              <PenTool className="w-3 h-3 mr-1" />
+              Redação ({essayLines}L)
+            </Button>
           )}
 
-          {/* Auto-save status indicator */}
-          <span className="hidden sm:inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
+          {/* Auto-save indicator */}
+          <span className="hidden md:inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
             {saveStatus === "saving" && "Salvando..."}
             {saveStatus === "saved" && (
               <>
@@ -536,31 +669,112 @@ export function ExamBooklet({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {/* Timer */}
-          <div className="flex items-center gap-1.5 font-mono text-xs border border-border rounded px-2.5 py-1 bg-background text-foreground">
-            {!hideTimer && <span className="tabular-nums">{formatTimer(remaining)}</span>}
+          <div className="flex items-center gap-1.5 font-mono text-xs border border-border rounded px-2 py-1 bg-background text-foreground">
+            {!hideTimer && (
+              <span className="tabular-nums">{formatTimer(remaining)}</span>
+            )}
             <button
               type="button"
               onClick={() => setHideTimer((h) => !h)}
               title={hideTimer ? "Exibir cronômetro" : "Ocultar cronômetro"}
               className="text-muted-foreground hover:text-foreground"
             >
-              {hideTimer ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              {hideTimer ? (
+                <Eye className="w-3.5 h-3.5" />
+              ) : (
+                <EyeOff className="w-3.5 h-3.5" />
+              )}
             </button>
           </div>
 
+          {/* Live Cor do Caderno selector */}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-xs gap-1.5"
+                />
+              }
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                style={{ backgroundColor: activeBookletTheme.swatchHex }}
+              />
+              <Palette className="w-3.5 h-3.5 hidden sm:inline" />
+              <span className="hidden sm:inline">{activeBookletTheme.label}</span>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              {availableColors.map((colorKey) => {
+                const cfg = getBookletTheme(colorKey, examDay);
+                return (
+                  <DropdownMenuItem
+                    key={colorKey}
+                    onClick={() => setBookletColor(colorKey)}
+                    className="flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className="w-3 h-3 rounded-full border border-black/20"
+                        style={{ backgroundColor: cfg.swatchHex }}
+                      />
+                      Caderno {cfg.cadernoNumber} · {cfg.label}
+                    </span>
+                    {bookletColor === colorKey && <Check className="w-3.5 h-3.5" />}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {/* Página Única A4 vs Caderno Aberto (xl+) */}
+          <Button
+            type="button"
+            variant={spreadMode ? "secondary" : "outline"}
+            size="sm"
+            className="h-8 text-xs hidden xl:inline-flex"
+            onClick={() => {
+              setSpreadMode((prev) => {
+                const next = !prev;
+                if (next && pageIndex > 0 && pageIndex % 2 === 0) {
+                  setPageIndex(pageIndex - 1);
+                }
+                return next;
+              });
+            }}
+            title="Alternar entre Página Única A4 e Caderno Aberto (2 páginas)"
+          >
+            {spreadMode ? (
+              <>
+                <BookOpen className="w-3.5 h-3.5 mr-1" />
+                Caderno Aberto
+              </>
+            ) : (
+              <>
+                <FileText className="w-3.5 h-3.5 mr-1" />
+                Página A4
+              </>
+            )}
+          </Button>
+
+          {/* 2 Colunas toggle */}
           <Button
             type="button"
             variant={twoColumns ? "secondary" : "outline"}
             size="sm"
             className="h-8 text-xs hidden md:inline-flex"
             onClick={() => setTwoColumns((c) => !c)}
+            title="Alternar 2 colunas na página"
           >
             <Columns2 className="w-3.5 h-3.5 mr-1" />
-            {twoColumns ? "2 Colunas" : "1 Coluna"}
+            {twoColumns ? "2 Col" : "1 Col"}
           </Button>
 
+          {/* Highlighter */}
           <Button
             type="button"
             variant={highlighterOn ? "default" : "outline"}
@@ -569,7 +783,7 @@ export function ExamBooklet({
             onClick={() => setHighlighterOn((h) => !h)}
             title={
               highlighterOn
-                ? "Marca-texto ativo: selecione trechos do enunciado para grifar"
+                ? "Marca-texto ativo: selecione trechos do texto para grifar"
                 : "Ativar marca-texto"
             }
           >
@@ -577,6 +791,20 @@ export function ExamBooklet({
             <span className="hidden sm:inline">Grifar</span>
           </Button>
 
+          {visibleHighlightsCount > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 text-xs text-muted-foreground"
+              onClick={clearVisibleHighlights}
+              title="Limpar grifos desta página"
+            >
+              <Eraser className="w-3.5 h-3.5" />
+            </Button>
+          )}
+
+          {/* Font size */}
           <div className="hidden sm:flex items-center border border-border rounded bg-background">
             {(["sm", "md", "lg"] as const).map((sz) => (
               <button
@@ -595,22 +823,32 @@ export function ExamBooklet({
             ))}
           </div>
 
+          {/* Paper / Blackout toggle */}
           <Button
             type="button"
             variant="outline"
             size="sm"
             className="h-8 text-xs"
             onClick={toggleTheme}
-            title="Alternar Modo Papel / Blackout"
+            title="Alternar Modo Papel Oficial / Blackout"
           >
-            {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            {isPaper ? (
+              <Moon className="w-3.5 h-3.5" />
+            ) : (
+              <Sun className="w-3.5 h-3.5" />
+            )}
           </Button>
 
           {/* Cartão-Resposta Drawer */}
           <Sheet>
             <SheetTrigger
               render={
-                <Button type="button" variant="outline" size="sm" className="h-8 text-xs" />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-xs"
+                />
               }
             >
               <LayoutGrid className="w-3.5 h-3.5 mr-1.5" />
@@ -618,34 +856,82 @@ export function ExamBooklet({
             </SheetTrigger>
             <SheetContent className="bg-card border-border w-80 sm:w-96 overflow-y-auto">
               <SheetHeader>
-                <SheetTitle className="font-serif">Cartão-Resposta</SheetTitle>
+                <SheetTitle className="font-serif">
+                  Cartão-Resposta &amp; Navegação
+                </SheetTitle>
               </SheetHeader>
-              <div className="px-4 pb-2 flex items-center justify-between text-xs font-mono text-muted-foreground">
-                <span>Respondidas: {answeredCount}/{questions.length}</span>
-                <span>Marcadas TRI: {flagged.length}</span>
+
+              <div className="px-4 py-2 space-y-2">
+                <div className="flex items-center justify-between text-xs font-mono text-muted-foreground">
+                  <span>
+                    Respondidas: {answeredCount}/{questions.length}
+                  </span>
+                  <span>Marcadas TRI: {flagged.length}</span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() => goToPage(0)}
+                  >
+                    Capa
+                  </Button>
+                  {hasEssay && paginated.essayProposalPageIndex !== null && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() =>
+                        goToPage(paginated.essayProposalPageIndex ?? 0)
+                      }
+                    >
+                      Proposta Redação
+                    </Button>
+                  )}
+                  {hasEssay && paginated.essayDraftPageIndex !== null && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() =>
+                        goToPage(paginated.essayDraftPageIndex ?? 0)
+                      }
+                    >
+                      Folha Redação ({essayLines}L)
+                    </Button>
+                  )}
+                </div>
               </div>
+
               <div className="grid grid-cols-5 gap-2 p-4 pt-2">
-                {questions.map((q, i) => {
+                {questions.map((q) => {
                   const ans = answers[q.id];
                   const isFlag = flagged.includes(q.id);
+                  const targetPage = paginated.questionToPageIndex[q.id] ?? 0;
+                  const isOnVisiblePage = visibleQuestionIds.includes(q.id);
+
                   return (
                     <button
                       key={q.id}
                       type="button"
-                      onClick={() => {
-                        setViewMode("prova");
-                        setIdx(i);
-                      }}
+                      onClick={() => goToPage(targetPage)}
                       className={cn(
                         "h-10 rounded border font-mono text-xs flex flex-col items-center justify-center relative transition-colors",
-                        i === idx && viewMode === "prova" && "ring-2 ring-primary",
+                        isOnVisiblePage && "ring-2 ring-primary",
                         ans
                           ? "bg-primary/20 border-primary text-foreground font-semibold"
                           : "border-border bg-background text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <span>{q.number}</span>
-                      <span className="text-[10px] font-semibold">{ans ?? "·"}</span>
+                      <span>{String(q.number).padStart(2, "0")}</span>
+                      <span className="text-[10px] font-semibold">
+                        {ans ?? "·"}
+                      </span>
                       {isFlag && (
                         <span className="w-2 h-2 rounded-full bg-amber-600 dark:bg-amber-400 absolute top-1 right-1" />
                       )}
@@ -675,305 +961,110 @@ export function ExamBooklet({
         </div>
       )}
 
-      {/* Main Content */}
-      {viewMode === "redacao" ? (
-        <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 grid lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-4 border border-border rounded-lg p-5 bg-card space-y-4">
-            <p className="font-mono text-[10px] uppercase tracking-wider text-primary">
-              Proposta de Redação — 1º Dia ({simulation.essay_order})
-            </p>
-            <h2 className="font-serif text-xl font-medium text-foreground">
-              {simulation.essay_theme ?? "Tema oficial do caderno"}
-            </h2>
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              Seu texto é salvo automaticamente junto com o simulado. Use a aba Rascunho
-              para o projeto de texto e transcreva na Versão Definitiva (8 a 30 linhas).
-            </p>
+      {/* Paginated Booklet Stage (NO infinite scroll) */}
+      <div
+        className="relative flex-1 px-2 sm:px-6 py-4 sm:py-6 flex flex-col items-center"
+        onTouchStart={(e) => {
+          touchStartX.current = e.changedTouches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          if (touchStartX.current === null) return;
+          const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
+          const delta = endX - touchStartX.current;
+          touchStartX.current = null;
+          if (Math.abs(delta) > 60) {
+            if (delta < 0) goNext();
+            else goPrev();
+          }
+        }}
+      >
+        {/* Edge Click Navigation Zones (desktop) */}
+        {pageIndex > 0 && (
+          <button
+            type="button"
+            aria-label="Página anterior"
+            onClick={goPrev}
+            className="hidden lg:flex fixed left-2 top-1/2 -translate-y-1/2 z-10 w-10 h-24 items-center justify-center rounded-full bg-card/80 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-card shadow-sm opacity-60 hover:opacity-100 transition"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+        )}
 
-            <div className="border-t border-border pt-3 space-y-1.5 text-xs font-mono">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Linhas (definitiva):</span>
-                <span
-                  className={cn(
-                    "font-semibold",
-                    essayLines > 30
-                      ? "text-destructive"
-                      : essayLines < 8
-                        ? "text-amber-800 dark:text-amber-300"
-                        : "text-emerald-700 dark:text-emerald-400",
-                  )}
-                >
-                  {essayLines} / 30
-                </span>
-              </div>
-            </div>
+        {(spreadMode ? pageIndex + 2 < totalPages : pageIndex + 1 < totalPages) && (
+          <button
+            type="button"
+            aria-label="Próxima página"
+            onClick={goNext}
+            className="hidden lg:flex fixed right-2 top-1/2 -translate-y-1/2 z-10 w-10 h-24 items-center justify-center rounded-full bg-card/80 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-card shadow-sm opacity-60 hover:opacity-100 transition"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        )}
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="w-full"
-              onClick={() => setViewMode("prova")}
-            >
-              Ir para o Caderno de Questões →
-            </Button>
-          </div>
-
-          <div className="lg:col-span-8 border border-border rounded-lg p-5 bg-card space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setEssayTab("definitiva")}
-                  className={cn(
-                    "px-3 py-1 rounded text-xs font-medium border transition-colors",
-                    essayTab === "definitiva"
-                      ? "border-primary bg-primary/15 text-foreground"
-                      : "border-border text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  Versão Definitiva (30 linhas)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEssayTab("rascunho")}
-                  className={cn(
-                    "px-3 py-1 rounded text-xs font-medium border transition-colors",
-                    essayTab === "rascunho"
-                      ? "border-primary bg-primary/15 text-foreground"
-                      : "border-border text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  Rascunho
-                </button>
-              </div>
-              <span className="text-xs font-mono text-muted-foreground">
-                Auto-save ativo
-              </span>
-            </div>
-
-            <Textarea
-              rows={18}
-              value={essayTab === "definitiva" ? essayFinal : essayDraft}
-              onChange={(e) =>
-                essayTab === "definitiva"
-                  ? setEssayFinal(e.target.value)
-                  : setEssayDraft(e.target.value)
-              }
-              placeholder={
-                essayTab === "definitiva"
-                  ? "Escreva sua redação oficial aqui (entre 8 e 30 linhas)..."
-                  : "Rascunho livre e projeto de texto..."
-              }
-              className="essay-ruled-sheet font-serif text-[15px] min-h-[480px] bg-background p-4 text-foreground"
-            />
-          </div>
-        </div>
-      ) : current ? (
-        <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-          {/* Booklet Header */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
-                {AREA_LABELS[current.area].fullName}
-              </span>
-              {highlighterOn && (
-                <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-amber-300/40 dark:bg-amber-400/20 text-amber-900 dark:text-amber-300 border border-amber-500/40">
-                  Marca-texto ativo — selecione trechos do texto
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {currentHighlights.length > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 text-xs text-muted-foreground"
-                  onClick={clearCurrentHighlights}
-                >
-                  <Eraser className="w-3 h-3 mr-1" />
-                  Limpar grifos ({currentHighlights.length})
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant={flagged.includes(current.id) ? "secondary" : "outline"}
-                size="sm"
-                className="h-7 text-xs"
-                onClick={() => toggleFlag(current.id)}
-              >
-                <Flag
-                  className={cn(
-                    "w-3 h-3 mr-1",
-                    flagged.includes(current.id) &&
-                      "fill-amber-600 text-amber-600 dark:fill-amber-400 dark:text-amber-400",
-                  )}
-                />
-                {flagged.includes(current.id) ? "Marcada (TRI)" : "Pular / Revisar (TRI)"}
-              </Button>
-            </div>
-          </div>
-
-          {/* 2-Column or 1-Column Booklet */}
+        <div
+          className={cn(
+            "booklet-stage w-full mx-auto",
+            spreadMode && pageIndex > 0 ? "max-w-[1440px]" : "max-w-[920px]",
+          )}
+        >
           <div
+            key={`${pageIndex}-${flipTick}`}
             className={cn(
-              "border border-border rounded-lg p-5 sm:p-6 bg-card",
-              twoColumns ? "grid md:grid-cols-2 gap-8" : "max-w-3xl mx-auto space-y-6",
-              fontSize === "sm" && "text-sm",
-              fontSize === "md" && "text-[15px]",
-              fontSize === "lg" && "text-base",
+              "booklet-sheet",
+              flipDirection === "next" && "booklet-flip-next",
+              flipDirection === "prev" && "booklet-flip-prev",
+              spreadMode && secondSpreadPage
+                ? "grid xl:grid-cols-2 gap-4 items-stretch"
+                : "w-full",
             )}
           >
-            <div
-              ref={proseRef}
-              key={`${current.id}-${highlightKey}`}
-              onMouseUp={handleProseSelection}
-              onTouchEnd={handleProseSelection}
-              className={cn(
-                "exam-reading-prose space-y-4 min-w-0",
-                twoColumns && "md:border-r md:border-border md:pr-8",
-                highlighterOn && "selection:bg-amber-300 selection:text-black cursor-text",
-              )}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded bg-primary text-primary-foreground">
-                  Questão {current.number}
-                </span>
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  {idx + 1} de {questions.length}
-                </span>
+            {currentPage && renderPage(currentPage)}
+            {secondSpreadPage && (
+              <div className="hidden xl:block">
+                {renderPage(secondSpreadPage)}
               </div>
-
-              {current.context_md && <MarkdownMath content={current.context_md} />}
-              {current.images_json?.map((src, i) => (
-                <QuestionImage key={i} src={src} alt={`Imagem Q${current.number}`} />
-              ))}
-              {current.statement_md && (
-                <div className="font-medium pt-1 text-foreground">
-                  <MarkdownMath content={current.statement_md} />
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-2.5 min-w-0">
-              <p className="text-[11px] font-mono text-muted-foreground pb-0.5">
-                Clique direito (ou toque na tesoura) para riscar distratores
-              </p>
-
-              {current.alternatives_json?.map((alt) => {
-                const isSelected = answers[current.id] === alt.letter;
-                const isCrossed = (crossed[current.id] ?? []).includes(alt.letter);
-
-                return (
-                  <div
-                    key={alt.letter}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      toggleCross(current.id, alt.letter);
-                    }}
-                    className={cn(
-                      "flex items-start gap-2.5 p-3 rounded-md border transition",
-                      isSelected
-                        ? "border-primary bg-primary/15"
-                        : "border-border bg-background/60 hover:border-muted-foreground/60",
-                      isCrossed && "opacity-45",
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAnswers((prev) => ({ ...prev, [current.id]: alt.letter }))
-                      }
-                      className="flex-1 flex items-start gap-3 text-left min-w-0"
-                    >
-                      <span
-                        className={cn(
-                          "font-mono text-xs font-semibold w-6 h-6 rounded-full border flex items-center justify-center shrink-0 mt-0.5",
-                          isSelected
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-border text-foreground",
-                        )}
-                      >
-                        {alt.letter}
-                      </span>
-                      <div
-                        className={cn(
-                          "text-sm flex-1 min-w-0 text-foreground",
-                          isCrossed && "line-through",
-                        )}
-                      >
-                        {alt.text && <MarkdownMath content={alt.text} />}
-                        {alt.file && <QuestionImage src={alt.file} alt={`Alt ${alt.letter}`} />}
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => toggleCross(current.id, alt.letter)}
-                      title={isCrossed ? "Desfazer risco" : "Riscar alternativa"}
-                      aria-label={
-                        isCrossed
-                          ? `Desfazer risco da alternativa ${alt.letter}`
-                          : `Riscar alternativa ${alt.letter}`
-                      }
-                      className={cn(
-                        "shrink-0 inline-flex items-center justify-center rounded border px-1.5 py-1.5 text-xs transition-colors",
-                        isCrossed
-                          ? "border-primary/50 bg-primary/10 text-primary"
-                          : "border-transparent text-muted-foreground hover:text-foreground hover:border-border",
-                      )}
-                    >
-                      <Scissors className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-
-              <div className="pt-4 flex flex-wrap items-center justify-between gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={idx === 0}
-                  onClick={() => setIdx((i) => Math.max(0, i - 1))}
-                >
-                  ← Anterior
-                </Button>
-
-                {idx >= questions.length - 1 ? (
-                  simulation.mode === "oficial_dia1" && essayLines === 0 ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => setViewMode("redacao")}
-                    >
-                      <PenTool className="w-3.5 h-3.5 mr-1.5" />
-                      Ir para a Redação →
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => setConfirmOpen(true)}
-                    >
-                      Revisar e Entregar Prova
-                    </Button>
-                  )
-                ) : (
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => setIdx((i) => Math.min(questions.length - 1, i + 1))}
-                  >
-                    Próxima →
-                  </Button>
-                )}
-              </div>
-            </div>
+            )}
           </div>
         </div>
-      ) : null}
+
+        {/* Bottom Pagination Bar */}
+        <div className="w-full max-w-[920px] mt-4 flex items-center justify-between gap-3 px-1">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={pageIndex === 0}
+            onClick={goPrev}
+          >
+            <ChevronLeft className="w-4 h-4 mr-1" />
+            Anterior
+          </Button>
+
+          <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
+            <span>
+              Página{" "}
+              <strong className="text-foreground">{pageIndex + 1}</strong>
+              {secondSpreadPage ? `–${pageIndex + 2}` : ""} de {totalPages}
+            </span>
+            <span className="hidden sm:inline opacity-60">· Use ← / →</span>
+          </div>
+
+          {pageIndex + (secondSpreadPage ? 2 : 1) >= totalPages ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setConfirmOpen(true)}
+            >
+              Revisar e Entregar Prova
+            </Button>
+          ) : (
+            <Button type="button" size="sm" onClick={goNext}>
+              Próxima
+              <ChevronRight className="w-4 h-4 ml-1" />
+            </Button>
+          )}
+        </div>
+      </div>
 
       {/* Confirm Submit Dialog */}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
@@ -1001,13 +1092,17 @@ export function ExamBooklet({
             {flagged.length > 0 && (
               <div className="flex justify-between font-mono text-xs border-b border-border pb-2">
                 <span>Marcadas para revisão (TRI)</span>
-                <span className="text-foreground font-semibold">{flagged.length}</span>
+                <span className="text-foreground font-semibold">
+                  {flagged.length}
+                </span>
               </div>
             )}
-            {simulation.mode === "oficial_dia1" && (
+            {hasEssay && (
               <div className="flex justify-between font-mono text-xs border-b border-border pb-2">
                 <span>Redação (definitiva)</span>
-                <span className="text-foreground font-semibold">{essayLines} linhas</span>
+                <span className="text-foreground font-semibold">
+                  {essayLines} linhas
+                </span>
               </div>
             )}
           </div>

@@ -5,6 +5,7 @@ import {
   BookOpen,
   CheckCircle2,
   Flame,
+  GraduationCap,
   History,
   PenTool,
   Repeat,
@@ -49,6 +50,7 @@ export default async function DashboardPage() {
     { data: recentEssays },
     { data: examHistory },
     { data: completedSims },
+    { data: cutoffCourses },
   ] = await Promise.all([
     supabase
       .from("user_answers")
@@ -97,6 +99,11 @@ export default async function DashboardPage() {
       .eq("status", "completed")
       .order("finished_at", { ascending: false })
       .limit(5),
+    supabase
+      .from("cutoff_courses")
+      .select(
+        "id, program, institution_sigla, institution_name, uf, course_name, modality_code, modality_label, weight_lc, weight_ch, weight_cn, weight_mt, weight_essay, min_lc, min_ch, min_cn, min_mt, min_essay, cutoff_score",
+      ),
   ]);
 
   const list = answers ?? [];
@@ -222,6 +229,90 @@ export default async function DashboardPage() {
   );
   const showOnboardingBanner = profile?.onboarding_completed === false;
 
+  // Termômetro de Ingresso (cutoff_courses + notas do usuário)
+  const latestSimTri =
+    completedSims && completedSims.length > 0 && completedSims[0].estimated_tri_score
+      ? Number(completedSims[0].estimated_tri_score)
+      : null;
+
+  const userScoresForCutoff = (() => {
+    const hasHistoryAreas =
+      latestHistory &&
+      latestHistory.lc_score != null &&
+      latestHistory.ch_score != null &&
+      latestHistory.cn_score != null &&
+      latestHistory.mt_score != null;
+
+    if (hasHistoryAreas) {
+      return {
+        lc: Number(latestHistory.lc_score),
+        ch: Number(latestHistory.ch_score),
+        cn: Number(latestHistory.cn_score),
+        mt: Number(latestHistory.mt_score),
+        essay: Number(latestHistory.essay_score ?? avgEssay ?? 600),
+        sourceLabel: `Baseado no ENEM ${latestHistory.year}`,
+      };
+    }
+    if (latestSimTri !== null) {
+      return {
+        lc: latestSimTri,
+        ch: latestSimTri,
+        cn: latestSimTri,
+        mt: latestSimTri,
+        essay: Number(avgEssay ?? 600),
+        sourceLabel: "Baseado no último simulado + redação",
+      };
+    }
+    return null;
+  })();
+
+  const allCutoffs = cutoffCourses ?? [];
+  const evaluatedCutoffs = userScoresForCutoff
+    ? allCutoffs.map((c) => {
+        const wLc = Number(c.weight_lc ?? 1);
+        const wCh = Number(c.weight_ch ?? 1);
+        const wCn = Number(c.weight_cn ?? 1);
+        const wMt = Number(c.weight_mt ?? 1);
+        const wEssay = Number(c.weight_essay ?? 1);
+        const totalW = wLc + wCh + wCn + wMt + wEssay || 5;
+        const weighted =
+          (userScoresForCutoff.lc * wLc +
+            userScoresForCutoff.ch * wCh +
+            userScoresForCutoff.cn * wCn +
+            userScoresForCutoff.mt * wMt +
+            userScoresForCutoff.essay * wEssay) /
+          totalW;
+        const meetsMin =
+          userScoresForCutoff.lc >= Number(c.min_lc ?? 0) &&
+          userScoresForCutoff.ch >= Number(c.min_ch ?? 0) &&
+          userScoresForCutoff.cn >= Number(c.min_cn ?? 0) &&
+          userScoresForCutoff.mt >= Number(c.min_mt ?? 0) &&
+          userScoresForCutoff.essay >= Number(c.min_essay ?? 0);
+        const cutoff = Number(c.cutoff_score ?? 0);
+        const reached = meetsMin && weighted >= cutoff;
+        return {
+          ...c,
+          weighted,
+          cutoff,
+          gap: cutoff - weighted,
+          reached,
+        };
+      })
+    : [];
+
+  const reachedCutoffs = evaluatedCutoffs.filter((c) => c.reached);
+  const topScReached = reachedCutoffs
+    .filter((c) => c.uf === "SC")
+    .sort((a, b) => b.cutoff - a.cutoff)[0];
+  const closestSc = evaluatedCutoffs
+    .filter((c) => c.uf === "SC")
+    .sort((a, b) => a.gap - b.gap)[0];
+  const topScMatch = topScReached ?? closestSc ?? null;
+
+  const topBrReached = [...reachedCutoffs].sort((a, b) => b.cutoff - a.cutoff)[0];
+  const closestBr = [...evaluatedCutoffs].sort((a, b) => a.gap - b.gap)[0];
+  const topBrMatch = topBrReached ?? closestBr ?? null;
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
       {showOnboardingBanner && <OnboardingBanner />}
@@ -282,6 +373,143 @@ export default async function DashboardPage() {
           Atualizar histórico →
         </Link>
       </div>
+
+      {/* Termômetro de Ingresso */}
+      <section className="border border-border rounded-lg p-5 bg-card space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <GraduationCap className="w-4 h-4 text-primary" />
+              <h2 className="font-serif text-xl font-medium text-foreground">
+                Termômetro de Ingresso (SiSU, ProUni, UDESC & Cotas)
+              </h2>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {userScoresForCutoff
+                ? `${userScoresForCutoff.sourceLabel} · Comparação ponderada em ${allCutoffs.length} cursos e modalidades`
+                : `Importe seu boletim do ENEM ou conclua um simulado para cruzar sua nota com ${allCutoffs.length} cursos e modalidades`}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/guia"
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              Guia INEP
+            </Link>
+            <Link
+              href="/ingresso"
+              className={buttonVariants({ size: "sm" })}
+            >
+              Simulador de Ingresso
+              <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
+            </Link>
+          </div>
+        </div>
+
+        {userScoresForCutoff ? (
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div className="border border-border rounded-md p-3.5 bg-background/60 space-y-1">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+                Alcance atual
+              </div>
+              <div className="font-mono text-2xl font-semibold tabular-nums text-foreground">
+                {reachedCutoffs.length}{" "}
+                <span className="text-sm font-normal text-muted-foreground">
+                  de {allCutoffs.length} cursos
+                </span>
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                com nota ponderada e mínimas atingidas
+              </div>
+            </div>
+
+            <div className="border border-border rounded-md p-3.5 bg-background/60 space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+                <span>Destaque SC (UFSC/UDESC)</span>
+                {topScMatch && (
+                  <span
+                    className={cn(
+                      "px-1.5 py-0.5 rounded text-[10px]",
+                      topScMatch.reached
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                        : "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+                    )}
+                  >
+                    {topScMatch.reached
+                      ? "Alcançado"
+                      : `Faltam ${Math.ceil(topScMatch.gap)} pts`}
+                  </span>
+                )}
+              </div>
+              {topScMatch ? (
+                <>
+                  <div className="text-sm font-medium text-foreground truncate">
+                    {topScMatch.institution_sigla} · {topScMatch.course_name}
+                  </div>
+                  <div className="text-[11px] font-mono text-muted-foreground">
+                    Sua média {topScMatch.weighted.toFixed(1)} · Corte{" "}
+                    {topScMatch.cutoff.toFixed(1)} ({topScMatch.modality_code})
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  Sem registros de SC no catálogo
+                </div>
+              )}
+            </div>
+
+            <div className="border border-border rounded-md p-3.5 bg-background/60 space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+                <span>Melhor alcance Brasil</span>
+                {topBrMatch && (
+                  <span
+                    className={cn(
+                      "px-1.5 py-0.5 rounded text-[10px]",
+                      topBrMatch.reached
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                        : "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+                    )}
+                  >
+                    {topBrMatch.reached
+                      ? "Alcançado"
+                      : `Faltam ${Math.ceil(topBrMatch.gap)} pts`}
+                  </span>
+                )}
+              </div>
+              {topBrMatch ? (
+                <>
+                  <div className="text-sm font-medium text-foreground truncate">
+                    {topBrMatch.institution_sigla} ({topBrMatch.uf}) ·{" "}
+                    {topBrMatch.course_name}
+                  </div>
+                  <div className="text-[11px] font-mono text-muted-foreground">
+                    Sua média {topBrMatch.weighted.toFixed(1)} · Corte{" "}
+                    {topBrMatch.cutoff.toFixed(1)} ({topBrMatch.program.toUpperCase()})
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  Nenhum curso avaliado ainda
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="border border-border rounded-md p-4 bg-background/60 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span className="text-muted-foreground">
+              Você ainda não tem notas de áreas registradas. Lance seu histórico do
+              ENEM ou simule suas notas manualmente no Simulador de Ingresso.
+            </span>
+            <Link
+              href="/historico"
+              className="font-mono text-primary hover:underline font-medium"
+            >
+              Importar notas do ENEM →
+            </Link>
+          </div>
+        )}
+      </section>
 
       {/* KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

@@ -14,6 +14,12 @@ import { createSimulation } from "@/app/actions/simulation";
 import { createDiagnosticSimulation } from "@/app/actions/onboarding";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  BOOKLET_COLORS_BY_DAY,
+  getBookletTheme,
+  normalizeBookletThemeKey,
+  type BookletThemeKey,
+} from "@/lib/booklet/themes";
 import { cn } from "@/lib/utils";
 
 export interface ExamRow {
@@ -24,6 +30,7 @@ export interface ExamRow {
   title: string;
   total_questions: number;
   essay_theme: string | null;
+  booklet_theme?: string | null;
 }
 
 export interface SimulationSummary {
@@ -49,6 +56,12 @@ export function SimuladosHub({
 }) {
   const router = useRouter();
   const [selectedExamId, setSelectedExamId] = useState<string>(exams[0]?.id ?? "");
+  const [bookletColor, setBookletColor] = useState<BookletThemeKey>(() =>
+    normalizeBookletThemeKey(
+      exams[0]?.booklet_theme,
+      exams[0]?.day === 2 ? 2 : 1,
+    ),
+  );
   const [languageChoice, setLanguageChoice] = useState<"ingles" | "espanhol">(defaultLanguage);
   const [essayOrder, setEssayOrder] = useState<"inicio" | "livre" | "fim">("livre");
 
@@ -85,7 +98,7 @@ export function SimuladosHub({
         essayOrder,
         languageChoice,
       });
-      router.push(`/simulados/${res.simulationId}`);
+      router.push(`/simulados/${res.simulationId}?cor=${bookletColor}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao iniciar simulado.");
       setStarting(false);
@@ -200,7 +213,15 @@ export function SimuladosHub({
                   <button
                     key={ex.id}
                     type="button"
-                    onClick={() => setSelectedExamId(ex.id)}
+                    onClick={() => {
+                      setSelectedExamId(ex.id);
+                      setBookletColor(
+                        normalizeBookletThemeKey(
+                          ex.booklet_theme,
+                          ex.day === 2 ? 2 : 1,
+                        ),
+                      );
+                    }}
                     className={cn(
                       "w-full text-left border rounded-md p-3.5 transition flex items-center justify-between gap-3",
                       active
@@ -234,6 +255,42 @@ export function SimuladosHub({
               <h3 className="font-serif text-xl font-medium text-foreground">
                 {selectedExam ? selectedExam.title : "Selecione uma prova"}
               </h3>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                Cor do Caderno Oficial
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {BOOKLET_COLORS_BY_DAY[selectedExam?.day === 2 ? 2 : 1].map(
+                  (colorKey) => {
+                    const cfg = getBookletTheme(
+                      colorKey,
+                      selectedExam?.day === 2 ? 2 : 1,
+                    );
+                    const active = bookletColor === colorKey;
+                    return (
+                      <button
+                        key={colorKey}
+                        type="button"
+                        onClick={() => setBookletColor(colorKey)}
+                        className={cn(
+                          "py-1.5 px-2 rounded border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors",
+                          active
+                            ? "border-primary bg-primary/15 text-foreground"
+                            : "border-border text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                          style={{ backgroundColor: cfg.swatchHex }}
+                        />
+                        {cfg.label}
+                      </button>
+                    );
+                  },
+                )}
+              </div>
             </div>
 
             {selectedExam?.day === 1 && (

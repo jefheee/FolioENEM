@@ -7,17 +7,23 @@ import {
 } from "@/components/simulation/ExamBooklet";
 import type { EnemArea } from "@/lib/pedagogy/taxonomy";
 
+import type { EssaySupportingText } from "@/lib/booklet/paginator";
+
 export default async function SimuladoDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ cor?: string }>;
 }) {
-  const { id } = await params;
+  const [{ id }, { cor }] = await Promise.all([params, searchParams]);
   const { supabase, user } = await requireUser();
 
   const { data: sim, error } = await supabase
     .from("simulations")
-    .select("*, exams(title, essay_theme)")
+    .select(
+      "*, exams(title, essay_theme, booklet_theme, cover_phrase, year, day, essay_supporting_texts_json)",
+    )
     .eq("id", id)
     .eq("user_id", user.id)
     .single();
@@ -31,7 +37,7 @@ export default async function SimuladoDetailPage({
     ? await supabase
         .from("questions")
         .select(
-          "id, number, area, discipline, topic, context_md, statement_md, alternatives_json, correct_option, is_annulled, images_json",
+          "id, number, area, discipline, topic, context_md, statement_md, alternatives_json, correct_option, is_annulled, images_json, shared_passage_id, booklet_page",
         )
         .in("id", qIds)
     : { data: [] };
@@ -52,6 +58,8 @@ export default async function SimuladoDetailPage({
       correct_option: q.correct_option,
       is_annulled: q.is_annulled,
       images_json: q.images_json ?? [],
+      shared_passage_id: q.shared_passage_id ?? null,
+      booklet_page: q.booklet_page ?? null,
     }));
 
   const ex = Array.isArray(sim.exams) ? sim.exams[0] : sim.exams;
@@ -71,10 +79,18 @@ export default async function SimuladoDetailPage({
         raw_score: sim.raw_score,
         estimated_tri_score: sim.estimated_tri_score,
         exam_title: ex?.title ?? fallbackTitle,
+        year: ex?.year ?? null,
+        day: ex?.day ?? null,
+        booklet_theme: ex?.booklet_theme ?? null,
+        cover_phrase: ex?.cover_phrase ?? null,
         essay_theme: ex?.essay_theme ?? null,
+        essay_supporting_texts_json:
+          (ex?.essay_supporting_texts_json as EssaySupportingText[] | null) ??
+          null,
         state_json: stateJson,
       }}
       questions={orderedQuestions}
+      initialThemeOverride={cor ?? null}
     />
   );
 }

@@ -10,6 +10,7 @@ import {
   FileText,
   FunctionSquare,
   Globe,
+  GraduationCap,
   History,
   LayoutDashboard,
   LogOut,
@@ -21,6 +22,7 @@ import {
   User,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { INEP_OFFICIAL_LINKS } from "@/lib/inep-links";
 import { useFolioTheme } from "@/components/shared/ThemeProvider";
 import { PomodoroWidget } from "@/components/shared/PomodoroWidget";
 import { Button } from "@/components/ui/button";
@@ -49,34 +51,8 @@ const NAV_ITEMS = [
   { href: "/revisao", label: "Revisão", icon: Repeat },
   { href: "/formulas", label: "Fórmulas", icon: FunctionSquare },
   { href: "/historico", label: "Histórico", icon: History },
-];
-
-const INEP_LINKS = [
-  {
-    label: "Página do Participante",
-    description: "Boletim, Vista Pedagógica e inscrição",
-    href: "https://enem.inep.gov.br/participante/#!/",
-  },
-  {
-    label: "Provas e Gabaritos",
-    description: "Cadernos oficiais anteriores",
-    href: "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enem/provas-e-gabaritos",
-  },
-  {
-    label: "Cartilha da Redação",
-    description: "Critérios oficiais das 5 competências",
-    href: "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enem",
-  },
-  {
-    label: "Editais e Cronograma",
-    description: "Datas, regras e documentos oficiais",
-    href: "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enem",
-  },
-  {
-    label: "Use sua Nota — SISU/ProUni/FIES",
-    description: "Programas de acesso ao ensino superior",
-    href: "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/enem",
-  },
+  { href: "/ingresso", label: "Ingresso & Cortes", icon: GraduationCap },
+  { href: "/guia", label: "Guia INEP", icon: Compass },
 ];
 
 interface AppShellProps {
@@ -156,15 +132,15 @@ export function AppShell({ children, userName, userAvatar }: AppShellProps) {
                     <p className="px-2.5 pb-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
                       Portal INEP (Oficial)
                     </p>
-                    {INEP_LINKS.map((link) => (
+                    {INEP_OFFICIAL_LINKS.map((link) => (
                       <a
-                        key={link.label}
+                        key={link.title}
                         href={link.href}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex items-center justify-between gap-2 px-3 py-2 rounded-md text-xs text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors"
                       >
-                        <span className="truncate">{link.label}</span>
+                        <span className="truncate">{link.title}</span>
                         <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-70" />
                       </a>
                     ))}
@@ -224,14 +200,14 @@ export function AppShell({ children, userName, userAvatar }: AppShellProps) {
                 <Globe className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Portal INEP</span>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-72">
+              <DropdownMenuContent align="end" className="w-80">
                 <DropdownMenuLabel className="font-mono text-[10px] uppercase tracking-wider">
-                  Atalhos Oficiais · INEP / ENEM
+                  Atalhos Oficiais · INEP / MEC
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                {INEP_LINKS.map((link) => (
+                {INEP_OFFICIAL_LINKS.map((link) => (
                   <DropdownMenuItem
-                    key={link.label}
+                    key={link.title}
                     render={
                       <a
                         href={link.href}
@@ -242,8 +218,13 @@ export function AppShell({ children, userName, userAvatar }: AppShellProps) {
                     }
                   >
                     <div className="space-y-0.5 min-w-0">
-                      <div className="text-xs font-medium text-foreground leading-tight">
-                        {link.label}
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-medium text-foreground leading-tight">
+                          {link.title}
+                        </span>
+                        <span className="font-mono text-[9px] px-1 py-0.2 rounded bg-secondary text-muted-foreground border border-border">
+                          {link.domain}
+                        </span>
                       </div>
                       <div className="text-[11px] text-muted-foreground leading-tight">
                         {link.description}

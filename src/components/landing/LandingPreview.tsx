@@ -6,7 +6,10 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   FileText,
+  GraduationCap,
   Highlighter,
   Moon,
   PenTool,
@@ -17,7 +20,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-type PreviewPillar = "caderno" | "estudo" | "historico" | "redacao";
+type PreviewPillar = "caderno" | "estudo" | "historico" | "redacao" | "ingresso";
 
 const PILLARS: {
   id: PreviewPillar;
@@ -29,8 +32,8 @@ const PILLARS: {
   {
     id: "caderno",
     index: "01",
-    label: "Caderno Oficial em 2 Colunas",
-    shortLabel: "Caderno 2 Colunas",
+    label: "Caderno Paginado com Folheamento",
+    shortLabel: "Caderno Paginado",
     icon: FileText,
   },
   {
@@ -53,6 +56,13 @@ const PILLARS: {
     label: "Redação em 30 Linhas",
     shortLabel: "Redação INEP",
     icon: PenTool,
+  },
+  {
+    id: "ingresso",
+    index: "05",
+    label: "Simulador de Ingresso",
+    shortLabel: "SiSU & UDESC",
+    icon: GraduationCap,
   },
 ];
 
@@ -78,14 +88,109 @@ const COMPETENCIES = [
   { code: "C5", label: "Intervenção", score: 200 },
 ];
 
+const INGRESSO_COURSES_PREVIEW: Record<
+  string,
+  {
+    label: string;
+    courses: {
+      institution: string;
+      course: string;
+      program: string;
+      cutoff: number;
+      myScore: number;
+    }[];
+  }
+> = {
+  AC: {
+    label: "Ampla Concorrência",
+    courses: [
+      {
+        institution: "UDESC · Joinville (SC)",
+        course: "Engenharia de Software",
+        program: "Vestibular / SiSU",
+        cutoff: 712.4,
+        myScore: 738.6,
+      },
+      {
+        institution: "UFSC · Florianópolis (SC)",
+        course: "Ciência da Computação",
+        program: "SiSU",
+        cutoff: 758.2,
+        myScore: 749.5,
+      },
+      {
+        institution: "UFSC · Florianópolis (SC)",
+        course: "Medicina",
+        program: "SiSU",
+        cutoff: 818.42,
+        myScore: 744.1,
+      },
+    ],
+  },
+  L1: {
+    label: "Cota L1 (Escola Pública + Renda)",
+    courses: [
+      {
+        institution: "UDESC · Joinville (SC)",
+        course: "Engenharia de Software",
+        program: "Cotas EP + Renda",
+        cutoff: 668.1,
+        myScore: 738.6,
+      },
+      {
+        institution: "UFSC · Florianópolis (SC)",
+        course: "Ciência da Computação",
+        program: "SiSU · L1",
+        cutoff: 704.8,
+        myScore: 749.5,
+      },
+      {
+        institution: "UFSC · Florianópolis (SC)",
+        course: "Medicina",
+        program: "SiSU · L1",
+        cutoff: 772.3,
+        myScore: 744.1,
+      },
+    ],
+  },
+  PROUNI: {
+    label: "ProUni (Bolsa Integral 100%)",
+    courses: [
+      {
+        institution: "PUCRS · Porto Alegre (RS)",
+        course: "Engenharia de Software",
+        program: "ProUni 100%",
+        cutoff: 642.5,
+        myScore: 732.0,
+      },
+      {
+        institution: "UNIVALI · Itajaí (SC)",
+        course: "Direito",
+        program: "ProUni 100%",
+        cutoff: 618.9,
+        myScore: 732.0,
+      },
+      {
+        institution: "PUCPR · Curitiba (PR)",
+        course: "Medicina",
+        program: "ProUni 100%",
+        cutoff: 759.4,
+        myScore: 732.0,
+      },
+    ],
+  },
+};
+
 export function LandingPreview() {
   const [pillar, setPillar] = useState<PreviewPillar>("caderno");
   const [paperMode, setPaperMode] = useState(true);
+  const [bookletPage, setBookletPage] = useState<1 | 2>(1);
   const [selectedAlt, setSelectedAlt] = useState<string>("C");
   const [crossedAlts, setCrossedAlts] = useState<string[]>(["A", "D"]);
   const [highlighted, setHighlighted] = useState(true);
   const [flaggedTri, setFlaggedTri] = useState(true);
   const [flashcardFlipped, setFlashcardFlipped] = useState(false);
+  const [ingressoModality, setIngressoModality] = useState<"AC" | "L1" | "PROUNI">("AC");
 
   const toggleCross = (letter: string) => {
     setCrossedAlts((prev) =>
@@ -97,11 +202,11 @@ export function LandingPreview() {
 
   return (
     <div className="border border-border rounded-xl bg-card overflow-hidden">
-      {/* Navegação dos 4 pilares */}
+      {/* Navegação dos 5 pilares */}
       <div
         role="tablist"
         aria-label="Pilares do Fólio"
-        className="grid grid-cols-2 lg:grid-cols-4 border-b border-border bg-secondary/30"
+        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 border-b border-border bg-secondary/30"
       >
         {PILLARS.map((item) => {
           const Icon = item.icon;
@@ -134,15 +239,38 @@ export function LandingPreview() {
         })}
       </div>
 
-      {/* PILAR 1: Caderno Oficial em 2 Colunas */}
+      {/* PILAR 1: Caderno Paginado com Folheamento */}
       {pillar === "caderno" && (
         <div>
           <div className="px-5 py-3 border-b border-border flex flex-wrap items-center justify-between gap-3 bg-card">
             <p className="text-xs text-muted-foreground">
-              Alternância real entre <strong className="text-foreground">Modo Papel</strong> e{" "}
-              <strong className="text-foreground">Blackout</strong>, risco de distratores, marca-texto e flag TRI.
+              <strong className="text-foreground">Caderno Paginado com Folheamento</strong>{" "}
+              (fiel à prova impressa 2026): duas colunas, Modo Papel/Blackout, marca-texto e flag TRI.
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-md border border-border bg-secondary/40 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setBookletPage(1)}
+                  disabled={bookletPage === 1}
+                  className="px-2 py-1 text-[11px] font-mono disabled:opacity-40 hover:bg-secondary transition"
+                  aria-label="Folha anterior"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-2 py-1 text-[11px] font-mono tabular-nums border-x border-border">
+                  Folha {bookletPage === 1 ? "02" : "03"} / 45
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setBookletPage(2)}
+                  disabled={bookletPage === 2}
+                  className="px-2 py-1 text-[11px] font-mono disabled:opacity-40 hover:bg-secondary transition"
+                  aria-label="Próxima folha"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => setHighlighted((v) => !v)}
@@ -196,7 +324,9 @@ export function LandingPreview() {
                   paperMode ? "text-[#5C5B57]" : "text-[#A1A1AA]",
                 )}
               >
-                Matemática e suas Tecnologias · 2º Dia · Caderno Azul
+                {bookletPage === 1
+                  ? "ENEM 2026 · 2º Dia · Caderno Azul · Folha 02"
+                  : "ENEM 2026 · 2º Dia · Caderno Azul · Folha 03"}
               </span>
               <div className="flex items-center gap-3">
                 <button
@@ -652,6 +782,87 @@ export function LandingPreview() {
                 + Corretor IA opcional
               </span>
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* PILAR 5: Simulador de Ingresso (SiSU, ProUni, UDESC e Cotas) */}
+      {pillar === "ingresso" && (
+        <div className="p-5 sm:p-7 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                Simulador de Ingresso · SiSU, ProUni, UDESC e Cotas
+              </p>
+              <p className="text-sm font-medium mt-0.5">
+                Cálculo automático com pesos por área, notas mínimas e termômetro de corte
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(["AC", "L1", "PROUNI"] as const).map((mod) => (
+                <button
+                  key={mod}
+                  type="button"
+                  onClick={() => setIngressoModality(mod)}
+                  className={cn(
+                    "font-mono text-[11px] px-2.5 py-1 rounded-md border transition",
+                    ingressoModality === mod
+                      ? "border-primary bg-primary/15 text-foreground font-semibold"
+                      : "border-border text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {mod === "AC" ? "Ampla (AC)" : mod === "L1" ? "Cota L1" : "ProUni 100%"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-3 gap-3">
+            {INGRESSO_COURSES_PREVIEW[ingressoModality].courses.map((item) => {
+              const diff = item.myScore - item.cutoff;
+              const passed = diff >= 0;
+              return (
+                <div
+                  key={`${item.institution}-${item.course}`}
+                  className="border border-border rounded-lg p-4 bg-background/60 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-secondary border border-border text-muted-foreground">
+                        {item.program}
+                      </span>
+                      <span
+                        className={cn(
+                          "font-mono text-[10px] px-1.5 py-0.5 rounded border font-semibold",
+                          passed
+                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                            : "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+                        )}
+                      >
+                        {passed ? `+${diff.toFixed(1)} pts` : `${diff.toFixed(1)} pts`}
+                      </span>
+                    </div>
+                    <div className="text-sm font-medium text-foreground pt-1">
+                      {item.course}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {item.institution}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-border pt-2.5 flex items-center justify-between font-mono text-xs tabular-nums">
+                    <div>
+                      <span className="text-muted-foreground">Sua média: </span>
+                      <strong className="text-foreground">{item.myScore.toFixed(1)}</strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Corte: </span>
+                      <strong className="text-primary">{item.cutoff.toFixed(1)}</strong>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

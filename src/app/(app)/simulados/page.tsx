@@ -11,7 +11,7 @@ export default async function SimuladosPage() {
   const [{ data: exams }, { data: sims }] = await Promise.all([
     supabase
       .from("exams")
-      .select("id, year, application_type, day, title, total_questions, essay_theme")
+      .select("id, year, application_type, day, title, total_questions, essay_theme, booklet_theme")
       .order("year", { ascending: false })
       .order("day", { ascending: true }),
     supabase

@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "ingest": "python scripts/ingest/import_inep_pdf.py"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
