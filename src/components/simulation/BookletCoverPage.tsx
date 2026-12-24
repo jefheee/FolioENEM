@@ -11,10 +11,10 @@ interface BookletCoverPageProps {
   coverPhrase?: string | null;
   examTitle?: string;
   onStart?: () => void;
+  annotationLayer?: React.ReactNode;
 }
 
 function CssBarcode({ code, className }: { code: string; className?: string }) {
-  // Deterministic visual barcode bars from code string
   const bars = Array.from(code).flatMap((ch, idx) => {
     const v = ch.charCodeAt(0) + idx * 7;
     return [
@@ -27,7 +27,7 @@ function CssBarcode({ code, className }: { code: string; className?: string }) {
 
   return (
     <div className={cn("inline-flex flex-col items-center select-none", className)}>
-      <div className="flex items-stretch h-6 bg-white px-1.5 py-0.5 border border-black/15">
+      <div className="flex items-stretch h-5 bg-white px-1.5 py-0.5 border border-black/15">
         {bars.map((w, i) => (
           <span
             key={i}
@@ -36,7 +36,7 @@ function CssBarcode({ code, className }: { code: string; className?: string }) {
           />
         ))}
       </div>
-      <span className="font-mono text-[9px] tracking-[0.18em] mt-0.5 opacity-80">
+      <span className="font-mono text-[8px] tracking-[0.18em] mt-0.5 opacity-80">
         *{code}*
       </span>
     </div>
@@ -50,6 +50,7 @@ export function BookletCoverPage({
   isPaper,
   coverPhrase,
   onStart,
+  annotationLayer,
 }: BookletCoverPageProps) {
   const palette = isPaper ? theme.paper : theme.blackout;
   const phrase = coverPhrase?.trim() || theme.defaultCoverPhrase;
@@ -69,22 +70,23 @@ export function BookletCoverPage({
   return (
     <div
       className={cn(
-        "relative flex flex-col justify-between rounded-sm border shadow-sm overflow-hidden select-none",
-        "min-h-[780px] p-5 sm:p-8",
+        "booklet-official-font relative h-full w-full flex flex-col justify-between rounded-sm border shadow-sm overflow-hidden select-none p-4 sm:p-5",
         isPaper
           ? "bg-white text-[#141413] border-[#D4D2CA]"
           : "bg-[#111113] text-[#F4F4F5] border-[#27272C]",
       )}
     >
+      {annotationLayer}
+
       {/* Top Strip */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
-          <div className="font-sans text-xs sm:text-sm font-bold tracking-wide uppercase">
+      <div className="space-y-2 shrink-0">
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
+          <div className="text-[11px] font-bold tracking-wide uppercase">
             CADERNO {theme.cadernoNumber} · {theme.label}
           </div>
 
           <div className="hidden sm:flex flex-col items-center">
-            <div className="flex items-stretch h-5 bg-white px-2 py-0.5 border border-black/15">
+            <div className="flex items-stretch h-4 bg-white px-1.5 py-0.5 border border-black/15">
               {[2, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 1, 3, 2].map((w, i) => (
                 <span
                   key={i}
@@ -93,14 +95,14 @@ export function BookletCoverPage({
                 />
               ))}
             </div>
-            <span className="font-mono text-[9px] mt-0.5 opacity-75">
+            <span className="font-mono text-[8px] mt-0.5 opacity-75">
               {String(theme.cadernoNumber).padStart(2, "0")}
             </span>
           </div>
 
           <div
             className={cn(
-              "px-3 py-1.5 font-sans text-sm font-extrabold tracking-wider",
+              "px-2.5 py-1 text-xs font-extrabold tracking-wider",
               isPaper ? "bg-[#141413] text-white" : "bg-[#F4F4F5] text-[#0A0A0B]",
             )}
           >
@@ -111,19 +113,19 @@ export function BookletCoverPage({
         {/* Colored Main Banner */}
         <div
           className={cn(
-            "rounded-xs border px-4 py-3 text-center space-y-1",
+            "rounded-xs border px-3 py-2 text-center space-y-0.5",
             palette.bannerBg,
             palette.bannerText,
             palette.bannerBorder,
           )}
         >
-          <h1 className="font-sans text-lg sm:text-2xl font-black tracking-tight uppercase">
+          <h1 className="text-sm sm:text-base font-black tracking-tight uppercase">
             EXAME NACIONAL DO ENSINO MÉDIO
           </h1>
-          <p className="font-sans text-[11px] sm:text-xs font-bold uppercase tracking-wide">
+          <p className="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wide">
             {areaLine1}
           </p>
-          <p className="font-sans text-[11px] sm:text-xs font-bold uppercase tracking-wide">
+          <p className="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wide">
             {areaLine2}
           </p>
         </div>
@@ -131,7 +133,7 @@ export function BookletCoverPage({
         {/* Logo + Caderno Box over Watermark Band */}
         <div
           className={cn(
-            "relative rounded-xs px-4 py-5 overflow-hidden border",
+            "relative rounded-xs px-3 py-2.5 overflow-hidden border",
             palette.softBg,
             palette.bannerBorder,
           )}
@@ -139,43 +141,43 @@ export function BookletCoverPage({
           <div
             aria-hidden="true"
             className={cn(
-              "pointer-events-none absolute inset-0 flex items-center justify-center font-sans text-4xl sm:text-5xl font-black tracking-tighter whitespace-nowrap overflow-hidden",
+              "pointer-events-none absolute inset-0 flex items-center justify-center text-3xl font-black tracking-tighter whitespace-nowrap overflow-hidden",
               palette.watermarkText,
             )}
           >
             enem{year} · enem{year} · enem{year}
           </div>
 
-          <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <div className="relative flex items-center justify-between gap-3">
             <div className="flex items-baseline gap-1">
               <span
                 className={cn(
-                  "font-sans text-3xl sm:text-4xl font-black tracking-tight",
+                  "text-2xl sm:text-3xl font-black tracking-tight",
                   palette.accentText,
                 )}
               >
                 enem
               </span>
-              <span className="font-sans text-3xl sm:text-4xl font-light tracking-tight opacity-85">
+              <span className="text-2xl sm:text-3xl font-light tracking-tight opacity-85">
                 {year}
               </span>
             </div>
 
             <div
               className={cn(
-                "rounded-xs border px-4 py-2 text-center min-w-[110px]",
+                "rounded-xs border px-3 py-1 text-center min-w-[88px]",
                 isPaper
                   ? "bg-white/90 border-black/20 text-[#141413]"
                   : "bg-[#18181C]/90 border-white/15 text-[#F4F4F5]",
               )}
             >
-              <div className="font-sans text-[10px] font-bold uppercase tracking-wider opacity-75">
+              <div className="text-[8.5px] font-bold uppercase tracking-wider opacity-75">
                 CADERNO
               </div>
-              <div className="font-sans text-2xl font-black leading-none my-0.5">
+              <div className="text-lg font-black leading-none my-0.5">
                 {theme.cadernoNumber}
               </div>
-              <div className="font-sans text-xs font-bold uppercase tracking-wider">
+              <div className="text-[10px] font-bold uppercase tracking-wider">
                 {theme.label}
               </div>
             </div>
@@ -185,19 +187,19 @@ export function BookletCoverPage({
         {/* Transcription Phrase Box */}
         <div
           className={cn(
-            "rounded-xs border-2 p-3 text-center space-y-2",
+            "rounded-xs border-2 p-2 text-center space-y-1",
             palette.phraseBorder,
             palette.softBg,
           )}
         >
-          <p className="text-[11px] sm:text-xs leading-snug">
+          <p className="text-[9.5px] sm:text-[10px] leading-snug">
             <strong>ATENÇÃO:</strong> transcreva no espaço apropriado do seu{" "}
             <strong>CARTÃO-RESPOSTA</strong>, com sua caligrafia usual,
             considerando as letras maiúsculas e minúsculas, a seguinte frase:
           </p>
           <div
             className={cn(
-              "border px-3 py-1.5 font-serif text-sm sm:text-base font-bold",
+              "border px-2.5 py-1 text-xs sm:text-sm font-bold",
               isPaper
                 ? "bg-white border-black/30 text-[#141413]"
                 : "bg-[#0A0A0B] border-white/20 text-[#F4F4F5]",
@@ -209,41 +211,40 @@ export function BookletCoverPage({
       </div>
 
       {/* Instructions 1-9 */}
-      <div className="my-4 space-y-1.5 text-[11px] sm:text-xs leading-relaxed">
-        <p className="text-center font-sans font-bold uppercase tracking-wide pb-1">
+      <div className="flex-1 min-h-0 overflow-y-auto folio-scroll my-2 space-y-1 text-[9.5px] sm:text-[10.5px] leading-snug pr-1">
+        <p className="text-center font-bold uppercase tracking-wide pb-0.5">
           LEIA ATENTAMENTE AS INSTRUÇÕES SEGUINTES:
         </p>
-        <ol className="list-decimal pl-5 space-y-1">
+        <ol className="list-decimal pl-4 space-y-0.5">
           <li>
-            Este <strong>CADERNO DE QUESTÕES</strong> contém 90 questões
+            Este <strong>CADERNO DE QUESTÕES</strong> contém questões
             {day === 1
-              ? " numeradas de 01 a 90 e a Proposta de Redação"
-              : " numeradas de 91 a 180"}
+              ? " e a Proposta de Redação"
+              : " objetivas"}
             , dispostas da seguinte maneira:
             {day === 1 ? (
-              <div className="pl-3 mt-0.5 space-y-0.5">
-                <div>a) questões de número 01 a 45, relativas à área de Linguagens, Códigos e suas Tecnologias;</div>
+              <div className="pl-2.5 mt-0.5 space-y-0.5">
+                <div>a) Linguagens, Códigos e suas Tecnologias;</div>
                 <div>b) Proposta de Redação;</div>
-                <div>c) questões de número 46 a 90, relativas à área de Ciências Humanas e suas Tecnologias.</div>
-                <div className="pt-0.5">
-                  <strong>ATENÇÃO:</strong> as questões de 01 a 05 são relativas à língua estrangeira (inglês ou espanhol) escolhida no ato de sua inscrição.
+                <div>c) Ciências Humanas e suas Tecnologias.</div>
+                <div>
+                  <strong>ATENÇÃO:</strong> as 5 primeiras questões de Linguagens referem-se à língua estrangeira escolhida.
                 </div>
               </div>
             ) : (
-              <div className="pl-3 mt-0.5 space-y-0.5">
-                <div>a) questões de número 91 a 135, relativas à área de Ciências da Natureza e suas Tecnologias;</div>
-                <div>b) questões de número 136 a 180, relativas à área de Matemática e suas Tecnologias.</div>
+              <div className="pl-2.5 mt-0.5 space-y-0.5">
+                <div>a) Ciências da Natureza e suas Tecnologias;</div>
+                <div>b) Matemática e suas Tecnologias.</div>
               </div>
             )}
           </li>
           <li>
-            Confira se a quantidade e a ordem das questões do seu{" "}
-            <strong>CADERNO DE QUESTÕES</strong> estão de acordo com as instruções
-            anteriores.
+            Confira a quantidade e a ordem das questões do seu{" "}
+            <strong>CADERNO DE QUESTÕES</strong>.
           </li>
           <li>
-            Para cada uma das questões objetivas, são apresentadas 5 opções. Apenas
-            uma responde corretamente à questão.
+            Para cada questão objetiva são apresentadas 5 opções. Apenas uma
+            responde corretamente à questão.
           </li>
           <li>
             O tempo disponível para estas provas é de{" "}
@@ -255,9 +256,8 @@ export function BookletCoverPage({
             {day === 1 ? " e a FOLHA DE REDAÇÃO." : "."}
           </li>
           <li>
-            Os rascunhos e as marcações assinaladas no{" "}
-            <strong>CADERNO DE QUESTÕES</strong> não serão considerados na
-            avaliação.
+            Os rascunhos e marcações no <strong>CADERNO DE QUESTÕES</strong> não
+            serão considerados na avaliação.
           </li>
           {day === 1 && (
             <li>
@@ -266,30 +266,19 @@ export function BookletCoverPage({
             </li>
           )}
           <li>
-            Quando terminar as provas, entregue este{" "}
-            <strong>CADERNO DE QUESTÕES</strong> e o{" "}
-            <strong>CARTÃO-RESPOSTA</strong>.
-          </li>
-          <li>
-            Você poderá deixar o local de prova somente após decorridas duas horas
-            do início da aplicação.
+            Ao terminar, entregue este caderno e o <strong>CARTÃO-RESPOSTA</strong>.
           </li>
         </ol>
       </div>
 
       {/* Footer with INEP / MEC + Barcode */}
-      <div className="border-t border-border/70 pt-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="border-t border-border/70 pt-2 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5">
           <div className="flex items-center gap-1.5">
-            <span
-              className={cn(
-                "font-sans text-lg font-black tracking-tight",
-                palette.accentText,
-              )}
-            >
+            <span className={cn("text-sm font-black tracking-tight", palette.accentText)}>
               INEP
             </span>
-            <span className="text-[9px] leading-tight uppercase font-semibold opacity-75 border-l border-border pl-1.5">
+            <span className="text-[8px] leading-tight uppercase font-semibold opacity-75 border-l border-border pl-1.5">
               Ministério da
               <br />
               Educação
@@ -300,7 +289,7 @@ export function BookletCoverPage({
               type="button"
               onClick={onStart}
               className={cn(
-                "px-3 py-1 rounded text-xs font-medium border transition-colors",
+                "px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer",
                 palette.bannerBg,
                 palette.bannerText,
                 palette.bannerBorder,

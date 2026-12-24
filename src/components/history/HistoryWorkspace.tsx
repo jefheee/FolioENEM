@@ -22,6 +22,7 @@ import {
   parseParticipantPaste,
   type ParsedParticipantData,
 } from "@/lib/parsers/inep-participant";
+import { extractTextFromPdfFile } from "@/lib/parsers/pdf-client";
 import {
   deleteExamHistory,
   getHistoryDocumentSignedUrl,
@@ -184,8 +185,10 @@ export function HistoryWorkspace({
       : buildEmptyForm(preferredLanguage, []),
   );
 
-  // Estado da Colagem Rápida
+  // Estado da Colagem Rápida & PDF client-side
   const [pasteText, setPasteText] = useState("");
+  const [pdfExtracting, setPdfExtracting] = useState(false);
+  const pdfQuickInputRef = useRef<HTMLInputElement | null>(null);
   const [lastParsed, setLastParsed] = useState<ParsedParticipantData | null>(null);
 
   // Estados de persistência / feedback
@@ -262,10 +265,10 @@ export function HistoryWorkspace({
     scrollToForm("manual");
   };
 
-  const handleExtractPaste = () => {
+  const applyParsedToForm = (rawText: string) => {
     setErrorMessage(null);
     setSaveMessage(null);
-    const parsed = parseParticipantPaste(pasteText);
+    const parsed = parseParticipantPaste(rawText);
     setLastParsed(parsed);
 
     const extractedCount = [
@@ -286,7 +289,7 @@ export function HistoryWorkspace({
 
     if (extractedCount === 0) {
       setErrorMessage(
-        "Não encontramos notas reconhecíveis no texto colado. Confira se você copiou a tela de Versão Impressa, Edições Anteriores ou Vista Pedagógica, ou preencha manualmente.",
+        "Não encontramos notas reconhecíveis no texto. Confira se você copiou a tela de Versão Impressa, Edições Anteriores ou Vista Pedagógica, ou preencha manualmente.",
       );
       return;
     }
@@ -317,6 +320,30 @@ export function HistoryWorkspace({
         c5Score: parsed.c5Score !== undefined ? String(parsed.c5Score) : base.c5Score,
       };
     });
+  };
+
+  const handleExtractPaste = () => {
+    applyParsedToForm(pasteText);
+  };
+
+  const handleQuickPdfUpload = async (file: File | null | undefined) => {
+    if (!file) return;
+    setPdfExtracting(true);
+    setErrorMessage(null);
+    setSaveMessage(null);
+    try {
+      const text = await extractTextFromPdfFile(file);
+      setPasteText(text);
+      applyParsedToForm(text);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível ler o arquivo PDF no navegador.",
+      );
+    } finally {
+      setPdfExtracting(false);
+    }
   };
 
   const handleSave = async (e?: React.FormEvent) => {
@@ -951,6 +978,26 @@ export function HistoryWorkspace({
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
+              <input
+                ref={pdfQuickInputRef}
+                type="file"
+                accept="application/pdf"
+                className="hidden"
+                onChange={(e) => handleQuickPdfUpload(e.target.files?.[0])}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pdfExtracting}
+                onClick={() => pdfQuickInputRef.current?.click()}
+              >
+                {pdfExtracting ? (
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4 mr-1.5" />
+                )}
+                Importar PDF (Boletim / Vista)
+              </Button>
               <Button
                 type="button"
                 onClick={handleExtractPaste}

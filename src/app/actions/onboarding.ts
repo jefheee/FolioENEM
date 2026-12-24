@@ -7,6 +7,31 @@ import { createSimulation } from "@/app/actions/simulation";
 
 const SelfAssessmentLevelSchema = z.enum(["iniciante", "intermediario", "avancado"]);
 
+const MainBottleneckSchema = z.enum([
+  "base_teorica",
+  "tempo",
+  "interpretacao",
+  "redacao",
+]);
+
+const QuotaProfileSchema = z.object({
+  escolaPublica: z.boolean().optional(),
+  baixaRenda: z.boolean().optional(),
+  ppi: z.boolean().optional(),
+  pcd: z.boolean().optional(),
+  scResident: z.boolean().optional(),
+});
+
+const CourseWeightsSchema = z.object({
+  lc: z.number().min(0).max(20),
+  ch: z.number().min(0).max(20),
+  cn: z.number().min(0).max(20),
+  mt: z.number().min(0).max(20),
+  essay: z.number().min(0).max(20),
+  referenceCutoff: z.number().min(0).max(1000).optional().nullable(),
+  institutionSample: z.string().max(120).optional().nullable(),
+});
+
 const InitialHistorySchema = z.object({
   year: z.number().int().min(2009).max(2030),
   registrationNumber: z
@@ -67,12 +92,18 @@ const SelfAssessmentInputSchema = z
 const CompleteOnboardingSchema = z.object({
   hasPreviousEnem: z.boolean(),
   targetCourse: z.string().trim().max(120).optional().nullable(),
+  targetUf: z.string().trim().max(2).optional().nullable(),
   targetScoreLc: z.number().min(0).max(1000).optional().nullable(),
   targetScoreCh: z.number().min(0).max(1000).optional().nullable(),
   targetScoreCn: z.number().min(0).max(1000).optional().nullable(),
   targetScoreMt: z.number().min(0).max(1000).optional().nullable(),
   targetScoreEssay: z.number().int().min(0).max(1000).optional().nullable(),
   weeklyStudyHours: z.number().int().min(1).max(100).default(10),
+  studyDaysPerWeek: z.number().int().min(1).max(7).optional().nullable(),
+  dailyGoalQuestions: z.number().int().min(5).max(180).optional().nullable(),
+  mainBottleneck: MainBottleneckSchema.optional().nullable(),
+  quotaProfile: QuotaProfileSchema.optional().nullable(),
+  courseWeights: CourseWeightsSchema.optional().nullable(),
   preferredLanguage: z.enum(["ingles", "espanhol"]).default("ingles"),
   selfAssessment: SelfAssessmentInputSchema.optional().nullable(),
   initialHistory: InitialHistorySchema.optional().nullable(),
@@ -88,21 +119,40 @@ export async function completeOnboarding(input: CompleteOnboardingInput) {
   } = await supabase.auth.getUser();
   if (!user) throw new Error("Não autenticado.");
 
+  const updatePayload: Record<string, unknown> = {
+    onboarding_completed: true,
+    has_previous_enem: parsed.hasPreviousEnem,
+    target_course: parsed.targetCourse || null,
+    target_uf: parsed.targetUf ? parsed.targetUf.toUpperCase() : "SC",
+    target_score_lc: parsed.targetScoreLc ?? null,
+    target_score_ch: parsed.targetScoreCh ?? null,
+    target_score_cn: parsed.targetScoreCn ?? null,
+    target_score_mt: parsed.targetScoreMt ?? null,
+    target_score_essay: parsed.targetScoreEssay ?? null,
+    weekly_study_hours: parsed.weeklyStudyHours,
+    preferred_language: parsed.preferredLanguage,
+    self_assessment_json: parsed.selfAssessment ?? {},
+  };
+
+  if (parsed.studyDaysPerWeek !== undefined && parsed.studyDaysPerWeek !== null) {
+    updatePayload.study_days_per_week = parsed.studyDaysPerWeek;
+  }
+  if (parsed.dailyGoalQuestions !== undefined && parsed.dailyGoalQuestions !== null) {
+    updatePayload.daily_goal_questions = parsed.dailyGoalQuestions;
+  }
+  if (parsed.mainBottleneck !== undefined) {
+    updatePayload.main_bottleneck = parsed.mainBottleneck ?? null;
+  }
+  if (parsed.quotaProfile !== undefined) {
+    updatePayload.quota_profile_json = parsed.quotaProfile ?? null;
+  }
+  if (parsed.courseWeights !== undefined) {
+    updatePayload.course_weights_json = parsed.courseWeights ?? null;
+  }
+
   const { error: profileError } = await supabase
     .from("profiles")
-    .update({
-      onboarding_completed: true,
-      has_previous_enem: parsed.hasPreviousEnem,
-      target_course: parsed.targetCourse || null,
-      target_score_lc: parsed.targetScoreLc ?? null,
-      target_score_ch: parsed.targetScoreCh ?? null,
-      target_score_cn: parsed.targetScoreCn ?? null,
-      target_score_mt: parsed.targetScoreMt ?? null,
-      target_score_essay: parsed.targetScoreEssay ?? null,
-      weekly_study_hours: parsed.weeklyStudyHours,
-      preferred_language: parsed.preferredLanguage,
-      self_assessment_json: parsed.selfAssessment ?? {},
-    })
+    .update(updatePayload)
     .eq("id", user.id);
 
   if (profileError) {
@@ -195,5 +245,6 @@ export async function createDiagnosticSimulation(
     mode: "diagnostico",
     languageChoice: validLanguage,
     essayOrder: "livre",
+    includeEssay: false,
   });
 }

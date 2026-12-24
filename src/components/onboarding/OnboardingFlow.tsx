@@ -1,95 +1,153 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   ClipboardPaste,
   Clock,
-  Compass,
-  FileCheck2,
+  FileUp,
+  GraduationCap,
+  Languages,
   Loader2,
-  Play,
-  Sparkles,
+  ShieldCheck,
   Target,
+  Wrench,
 } from "lucide-react";
+import { completeOnboarding, skipOnboarding } from "@/app/actions/onboarding";
 import { parseParticipantPaste } from "@/lib/parsers/inep-participant";
+import { extractTextFromPdfFile } from "@/lib/parsers/pdf-client";
+import { useWorkspace } from "@/lib/store/workspace-store";
 import {
-  completeOnboarding,
-  createDiagnosticSimulation,
-  skipOnboarding,
-} from "@/app/actions/onboarding";
+  computeCourseWeightsFromCutoffs,
+  computeDailyGoalFromSchedule,
+} from "@/lib/workspace/course-weights";
+import type { MainBottleneck, QuotaProfile } from "@/lib/workspace/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
-type SelfLevel = "iniciante" | "intermediario" | "avancado";
-type AreaKey = "LC" | "CH" | "CN" | "MT" | "REDACAO";
+const UF_OPTIONS = [
+  "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA",
+  "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
+  "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+];
 
-export interface OnboardingInitialData {
-  fullName: string | null;
-  targetCourse: string;
-  preferredLanguage: "ingles" | "espanhol";
-  weeklyStudyHours: number;
-  targetScoreLc: number | null;
-  targetScoreCh: number | null;
-  targetScoreCn: number | null;
-  targetScoreMt: number | null;
-  targetScoreEssay: number | null;
-}
+const SCORE_PRESETS = [600, 650, 700, 750, 800, 850, 900];
+const DAYS_OPTIONS = [3, 4, 5, 6, 7];
+const MINUTES_OPTIONS: Array<{ value: 30 | 60 | 120 | 180; label: string }> = [
+  { value: 30, label: "30 min" },
+  { value: 60, label: "1 hora" },
+  { value: 120, label: "2 horas" },
+  { value: 180, label: "3h+" },
+];
 
-const AREAS_SELF_ASSESSMENT: {
-  key: AreaKey;
+const BOTTLENECK_OPTIONS: Array<{
+  value: MainBottleneck;
+  title: string;
+  desc: string;
+}> = [
+  {
+    value: "base_teorica",
+    title: "Base teórica",
+    desc: "Lacunas de conteúdo que travam questões médias e difíceis.",
+  },
+  {
+    value: "tempo",
+    title: "Gestão de tempo",
+    desc: "Falta de ritmo para fechar as 90 questões dentro das 5h–5h30.",
+  },
+  {
+    value: "interpretacao",
+    title: "Interpretação",
+    desc: "Dificuldade em extrair o comando e eliminar distratores.",
+  },
+  {
+    value: "redacao",
+    title: "Redação INEP",
+    desc: "Estrutura argumentativa, repertório e competências C1–C5.",
+  },
+];
+
+const QUOTA_ITEMS: Array<{
+  key: keyof QuotaProfile;
   label: string;
   hint: string;
-}[] = [
-  { key: "LC", label: "Linguagens e Códigos", hint: "Interpretação, literatura e língua estrangeira" },
-  { key: "CH", label: "Ciências Humanas", hint: "História, Geografia, Filosofia e Sociologia" },
-  { key: "CN", label: "Ciências da Natureza", hint: "Física, Química e Biologia" },
-  { key: "MT", label: "Matemática", hint: "Aritmética, funções, geometria e probabilidade" },
-  { key: "REDACAO", label: "Redação (INEP)", hint: "Texto dissertativo-argumentativo nas 5 competências" },
+}> = [
+  {
+    key: "escolaPublica",
+    label: "Escola Pública",
+    hint: "Cursou todo o Ensino Médio em escola pública",
+  },
+  {
+    key: "baixaRenda",
+    label: "Baixa Renda (≤ 1 SM)",
+    hint: "Renda familiar bruta per capita de até 1 salário mínimo",
+  },
+  {
+    key: "ppi",
+    label: "PPI / Quilombola",
+    hint: "Autodeclaração Preto, Pardo, Indígena ou Quilombola",
+  },
+  {
+    key: "pcd",
+    label: "PcD",
+    hint: "Pessoa com Deficiência",
+  },
+  {
+    key: "scResident",
+    label: "Residente em SC",
+    hint: "Elegível a programas estaduais (UDESC / Univ. Gratuita)",
+  },
 ];
 
-const LEVEL_OPTIONS: { value: SelfLevel; label: string }[] = [
-  { value: "iniciante", label: "Iniciante" },
-  { value: "intermediario", label: "Intermediário" },
-  { value: "avancado", label: "Avançado" },
-];
+function inferMinutesFromProfile(
+  dailyGoal: number,
+  daysPerWeek: number,
+  weeklyHours: number,
+): 30 | 60 | 120 | 180 {
+  if (dailyGoal >= 45) return 180;
+  if (dailyGoal >= 30) return 120;
+  if (dailyGoal <= 12) return 30;
+  const approxMin = (weeklyHours * 60) / Math.max(1, daysPerWeek);
+  if (approxMin >= 150) return 180;
+  if (approxMin >= 90) return 120;
+  if (approxMin <= 40) return 30;
+  return 60;
+}
 
-const HOUR_PRESETS = [6, 10, 15, 20, 30];
-
-function parseOptionalNumber(raw: string): number | null {
+function parseOptNum(raw: string): number | null {
   const cleaned = raw.trim().replace(",", ".");
   if (!cleaned) return null;
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : null;
 }
 
-function parseOptionalInt(raw: string): number | null {
-  const n = parseOptionalNumber(raw);
-  return n === null ? null : Math.round(n);
-}
-
 export function OnboardingFlow({
-  initial,
+  onComplete,
 }: {
-  initial: OnboardingInitialData;
+  onComplete?: () => void;
 }) {
-  const router = useRouter();
+  const { data, patchProfile, refreshBootstrap, setOnboardingOpen } = useWorkspace();
+  const profile = data.profile;
+  const cutoffCourses = data.account.cutoffCourses;
 
-  // Passo 1 = pergunta inicial; Passo 2 e 3 dependem de hasPreviousEnem
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [hasPreviousEnem, setHasPreviousEnem] = useState<boolean | null>(null);
+  const [step, setStep] = useState<number>(1);
+  const totalSteps = 7;
 
-  // Histórico rápido (quando hasPreviousEnem === true)
-  const [includeHistory, setIncludeHistory] = useState(true);
+  // Step 1: Previous ENEM + PDF/Paste import
+  const [hasPreviousEnem, setHasPreviousEnem] = useState<boolean>(
+    profile.has_previous_enem ?? false,
+  );
   const [pasteText, setPasteText] = useState("");
-  const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
+
   const [histYear, setHistYear] = useState("2025");
-  const [histRegistrationNumber, setHistRegistrationNumber] = useState("");
+  const [histReg, setHistReg] = useState("");
   const [histLc, setHistLc] = useState("");
   const [histCh, setHistCh] = useState("");
   const [histCn, setHistCn] = useState("");
@@ -101,98 +159,108 @@ export function OnboardingFlow({
   const [histC4, setHistC4] = useState("");
   const [histC5, setHistC5] = useState("");
 
-  // Metas & Rotina (ambos os caminhos)
-  const [targetCourse, setTargetCourse] = useState(initial.targetCourse);
-  const [preferredLanguage, setPreferredLanguage] = useState<
-    "ingles" | "espanhol"
-  >(initial.preferredLanguage);
-  const [weeklyStudyHours, setWeeklyStudyHours] = useState<number>(
-    initial.weeklyStudyHours || 10,
-  );
-  const [goalLc, setGoalLc] = useState(
-    initial.targetScoreLc ? String(initial.targetScoreLc) : "680",
-  );
-  const [goalCh, setGoalCh] = useState(
-    initial.targetScoreCh ? String(initial.targetScoreCh) : "700",
-  );
-  const [goalCn, setGoalCn] = useState(
-    initial.targetScoreCn ? String(initial.targetScoreCn) : "680",
-  );
-  const [goalMt, setGoalMt] = useState(
-    initial.targetScoreMt ? String(initial.targetScoreMt) : "760",
-  );
-  const [goalEssay, setGoalEssay] = useState(
-    initial.targetScoreEssay ? String(initial.targetScoreEssay) : "900",
+  // Step 2: Target Course + UF + Auto Weights
+  const [targetCourse, setTargetCourse] = useState(profile.target_course ?? "");
+  const [targetUf, setTargetUf] = useState(profile.target_uf || "SC");
+  const [showSuggestions, setShowSuggestions] = useState(false);
+
+  // Step 3: Language
+  const [preferredLanguage, setPreferredLanguage] = useState<"ingles" | "espanhol">(
+    profile.preferred_language ?? "ingles",
   );
 
-  // Autoavaliação rápida (quando hasPreviousEnem === false)
-  const [selfAssessment, setSelfAssessment] = useState<
-    Record<AreaKey, SelfLevel>
-  >({
-    LC: "intermediario",
-    CH: "intermediario",
-    CN: "iniciante",
-    MT: "iniciante",
-    REDACAO: "intermediario",
-  });
+  // Step 4: Score Goals
+  const [goalLc, setGoalLc] = useState<number>(profile.target_score_lc ?? 700);
+  const [goalCh, setGoalCh] = useState<number>(profile.target_score_ch ?? 700);
+  const [goalCn, setGoalCn] = useState<number>(profile.target_score_cn ?? 700);
+  const [goalMt, setGoalMt] = useState<number>(profile.target_score_mt ?? 750);
+  const [goalEssay, setGoalEssay] = useState<number>(profile.target_score_essay ?? 900);
 
-  // Estados de envio
-  const [submitting, setSubmitting] = useState(false);
-  const [startingDiagnostic, setStartingDiagnostic] = useState(false);
-  const [skipping, setSkipping] = useState(false);
+  // Step 5: Availability
+  const [studyDaysPerWeek, setStudyDaysPerWeek] = useState<number>(
+    profile.study_days_per_week || 5,
+  );
+  const [minutesPerDay, setMinutesPerDay] = useState<30 | 60 | 120 | 180>(() =>
+    inferMinutesFromProfile(
+      profile.daily_goal_questions || 20,
+      profile.study_days_per_week || 5,
+      profile.weekly_study_hours || 10,
+    ),
+  );
+
+  // Step 6: Main Bottleneck
+  const [mainBottleneck, setMainBottleneck] = useState<MainBottleneck>(
+    profile.main_bottleneck ?? "base_teorica",
+  );
+
+  // Step 7: Quick Quota Profile
+  const [quotaProfile, setQuotaProfile] = useState<QuotaProfile>(
+    profile.quota_profile_json ?? {},
+  );
+
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const firstName = initial.fullName?.trim().split(/\s+/)[0] ?? null;
-
-  const handleSkip = async () => {
-    setSkipping(true);
-    setError(null);
-    try {
-      await skipOnboarding();
-      router.push("/dashboard");
-      router.refresh();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Não foi possível pular agora.",
-      );
-      setSkipping(false);
+  const uniqueCourseNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of cutoffCourses) {
+      if (c.course_name) set.add(c.course_name.trim());
     }
-  };
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [cutoffCourses]);
 
-  const handleExtractPaste = () => {
-    setError(null);
-    const parsed = parseParticipantPaste(pasteText);
-    const found: string[] = [];
+  const filteredCourses = useMemo(() => {
+    const q = targetCourse.trim().toLowerCase();
+    if (!q) return uniqueCourseNames.slice(0, 8);
+    return uniqueCourseNames
+      .filter((name) => name.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [uniqueCourseNames, targetCourse]);
+
+  const computedWeights = useMemo(
+    () => computeCourseWeightsFromCutoffs(cutoffCourses, targetCourse, targetUf),
+    [cutoffCourses, targetCourse, targetUf],
+  );
+
+  const scheduleSummary = useMemo(
+    () => computeDailyGoalFromSchedule(studyDaysPerWeek, minutesPerDay),
+    [studyDaysPerWeek, minutesPerDay],
+  );
+
+  const applyParsedText = (rawText: string, sourceLabel: string) => {
+    const parsed = parseParticipantPaste(rawText);
+    const extractedFields: string[] = [];
 
     if (parsed.year !== undefined) {
       setHistYear(String(parsed.year));
-      found.push(`Ano ${parsed.year}`);
+      extractedFields.push(`Ano ${parsed.year}`);
     }
     if (parsed.registrationNumber) {
-      setHistRegistrationNumber(parsed.registrationNumber);
+      setHistReg(parsed.registrationNumber);
+      extractedFields.push("Inscrição");
     }
     if (parsed.languageChoice) {
       setPreferredLanguage(parsed.languageChoice);
     }
     if (parsed.lcScore !== undefined) {
       setHistLc(String(parsed.lcScore));
-      found.push(`LC ${parsed.lcScore}`);
+      extractedFields.push("LC");
     }
     if (parsed.chScore !== undefined) {
       setHistCh(String(parsed.chScore));
-      found.push(`CH ${parsed.chScore}`);
+      extractedFields.push("CH");
     }
     if (parsed.cnScore !== undefined) {
       setHistCn(String(parsed.cnScore));
-      found.push(`CN ${parsed.cnScore}`);
+      extractedFields.push("CN");
     }
     if (parsed.mtScore !== undefined) {
       setHistMt(String(parsed.mtScore));
-      found.push(`MT ${parsed.mtScore}`);
+      extractedFields.push("MT");
     }
     if (parsed.essayScore !== undefined) {
       setHistEssay(String(parsed.essayScore));
-      found.push(`Redação ${parsed.essayScore}`);
+      extractedFields.push("Redação");
     }
     if (parsed.c1Score !== undefined) setHistC1(String(parsed.c1Score));
     if (parsed.c2Score !== undefined) setHistC2(String(parsed.c2Score));
@@ -200,637 +268,770 @@ export function OnboardingFlow({
     if (parsed.c4Score !== undefined) setHistC4(String(parsed.c4Score));
     if (parsed.c5Score !== undefined) setHistC5(String(parsed.c5Score));
 
-    if (found.length === 0) {
-      setPasteFeedback(
-        "Nenhuma nota reconhecida automaticamente. Você pode digitar os valores abaixo ou pular o lançamento por enquanto.",
+    if (extractedFields.length > 0) {
+      setImportFeedback(
+        `${sourceLabel}: extraído ${extractedFields.join(", ")}.`,
       );
     } else {
-      setPasteFeedback(`Extraído sem IA: ${found.join(" · ")}.`);
+      setImportFeedback(
+        "Não foi possível identificar notas automaticamente. Você pode preenchê-las manualmente abaixo.",
+      );
     }
   };
 
-  const buildOnboardingPayload = () => {
-    const hasHistoryNumbers =
-      hasPreviousEnem === true &&
-      includeHistory &&
-      Boolean(
-        histLc.trim() ||
-          histCh.trim() ||
-          histCn.trim() ||
-          histMt.trim() ||
-          histEssay.trim(),
-      );
-
-    const parsedYear = Number(histYear);
-    const initialHistory =
-      hasHistoryNumbers &&
-      Number.isInteger(parsedYear) &&
-      parsedYear >= 2009 &&
-      parsedYear <= 2030
-        ? {
-            year: parsedYear,
-            registrationNumber: histRegistrationNumber.trim() || null,
-            languageChoice: preferredLanguage,
-            lcScore: parseOptionalNumber(histLc),
-            chScore: parseOptionalNumber(histCh),
-            cnScore: parseOptionalNumber(histCn),
-            mtScore: parseOptionalNumber(histMt),
-            essayScore: parseOptionalInt(histEssay),
-            c1Score: parseOptionalInt(histC1),
-            c2Score: parseOptionalInt(histC2),
-            c3Score: parseOptionalInt(histC3),
-            c4Score: parseOptionalInt(histC4),
-            c5Score: parseOptionalInt(histC5),
-          }
-        : undefined;
-
-    return {
-      hasPreviousEnem: hasPreviousEnem ?? false,
-      targetCourse: targetCourse.trim() || null,
-      preferredLanguage,
-      weeklyStudyHours: Math.max(1, Math.min(80, Number(weeklyStudyHours) || 10)),
-      targetScoreLc: parseOptionalNumber(goalLc),
-      targetScoreCh: parseOptionalNumber(goalCh),
-      targetScoreCn: parseOptionalNumber(goalCn),
-      targetScoreMt: parseOptionalNumber(goalMt),
-      targetScoreEssay: parseOptionalInt(goalEssay),
-      selfAssessment:
-        hasPreviousEnem === false ? selfAssessment : undefined,
-      initialHistory,
-    };
-  };
-
-  const handleFinishToDashboard = async () => {
-    setSubmitting(true);
-    setError(null);
+  const handlePdfUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setPdfLoading(true);
+    setImportFeedback(null);
     try {
-      await completeOnboarding(buildOnboardingPayload());
-      router.push("/dashboard");
-      router.refresh();
+      const text = await extractTextFromPdfFile(file);
+      setPasteText(text);
+      applyParsedText(text, `PDF "${file.name}"`);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Não foi possível salvar sua configuração inicial.",
+      setImportFeedback(
+        err instanceof Error ? err.message : "Falha ao ler o PDF no navegador.",
       );
-      setSubmitting(false);
+    } finally {
+      setPdfLoading(false);
     }
   };
 
-  const handleFinishAndStartDiagnostic = async () => {
-    setStartingDiagnostic(true);
+  const handleFinish = async () => {
+    setSaving(true);
     setError(null);
     try {
-      await completeOnboarding(buildOnboardingPayload());
-      const { simulationId } =
-        await createDiagnosticSimulation(preferredLanguage);
-      router.push(`/simulados/${simulationId}`);
+      const hasAnyHistoryScore =
+        hasPreviousEnem &&
+        Boolean(histLc || histCh || histCn || histMt || histEssay);
+
+      const payload = {
+        hasPreviousEnem,
+        targetCourse: targetCourse.trim() || null,
+        targetUf: targetUf.toUpperCase(),
+        targetScoreLc: goalLc,
+        targetScoreCh: goalCh,
+        targetScoreCn: goalCn,
+        targetScoreMt: goalMt,
+        targetScoreEssay: Math.round(goalEssay),
+        weeklyStudyHours: scheduleSummary.weeklyStudyHours,
+        studyDaysPerWeek,
+        dailyGoalQuestions: scheduleSummary.dailyGoalQuestions,
+        mainBottleneck,
+        quotaProfile,
+        courseWeights: computedWeights,
+        preferredLanguage,
+        initialHistory: hasAnyHistoryScore
+          ? {
+              year: Number(histYear) || 2025,
+              registrationNumber: histReg || null,
+              languageChoice: preferredLanguage,
+              lcScore: parseOptNum(histLc),
+              chScore: parseOptNum(histCh),
+              cnScore: parseOptNum(histCn),
+              mtScore: parseOptNum(histMt),
+              essayScore: parseOptNum(histEssay),
+              c1Score: parseOptNum(histC1),
+              c2Score: parseOptNum(histC2),
+              c3Score: parseOptNum(histC3),
+              c4Score: parseOptNum(histC4),
+              c5Score: parseOptNum(histC5),
+            }
+          : null,
+      };
+
+      await completeOnboarding(payload);
+
+      patchProfile({
+        onboarding_completed: true,
+        has_previous_enem: hasPreviousEnem,
+        target_course: payload.targetCourse,
+        target_uf: payload.targetUf,
+        target_score_lc: payload.targetScoreLc,
+        target_score_ch: payload.targetScoreCh,
+        target_score_cn: payload.targetScoreCn,
+        target_score_mt: payload.targetScoreMt,
+        target_score_essay: payload.targetScoreEssay,
+        weekly_study_hours: payload.weeklyStudyHours,
+        study_days_per_week: payload.studyDaysPerWeek,
+        daily_goal_questions: payload.dailyGoalQuestions,
+        main_bottleneck: payload.mainBottleneck,
+        quota_profile_json: payload.quotaProfile,
+        course_weights_json: payload.courseWeights,
+        preferred_language: payload.preferredLanguage,
+      });
+
+      await refreshBootstrap();
+      setOnboardingOpen(false);
+      onComplete?.();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Não foi possível iniciar o Mini-Simulado Diagnóstico.",
+        err instanceof Error ? err.message : "Erro ao salvar diagnóstico.",
       );
-      setStartingDiagnostic(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSkip = async () => {
+    setSaving(true);
+    try {
+      await skipOnboarding();
+      patchProfile({ onboarding_completed: true });
+      setOnboardingOpen(false);
+      onComplete?.();
+    } catch {
+      setOnboardingOpen(false);
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-6">
-      {/* Topo com progresso e botão discreto Pular */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            {[1, 2, 3].map((n) => (
-              <span
-                key={n}
-                className={cn(
-                  "h-1.5 rounded-full transition-all",
-                  step === n
-                    ? "w-8 bg-primary"
-                    : step > n
-                      ? "w-5 bg-primary/50"
-                      : "w-5 bg-border",
-                )}
-              />
-            ))}
-            <span className="font-mono text-[11px] text-muted-foreground ml-1 tabular-nums">
-              Passo {step} de 3
-            </span>
-          </div>
+    <div className="flex flex-col gap-5">
+      {/* Progress bar */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <span className="font-mono uppercase tracking-wider">
+            Diagnóstico · Etapa {step} de {totalSteps}
+          </span>
+          <button
+            type="button"
+            onClick={handleSkip}
+            disabled={saving}
+            className="hover:text-foreground transition-colors underline underline-offset-4"
+          >
+            Pular por agora
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={handleSkip}
-          disabled={skipping || submitting || startingDiagnostic}
-          className="text-xs text-muted-foreground hover:text-foreground transition underline-offset-4 hover:underline disabled:opacity-50"
-        >
-          {skipping ? "Redirecionando..." : "Pular por enquanto"}
-        </button>
+        <div className="h-1.5 w-full rounded-full bg-secondary overflow-hidden">
+          <div
+            className="h-full bg-primary transition-all duration-300"
+            style={{ width: `${(step / totalSteps) * 100}%` }}
+          />
+        </div>
       </div>
 
-      {error && (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive">
-          {error}
-        </div>
-      )}
-
-      {/* PASSO 1: Já fez o ENEM? */}
+      {/* STEP 1: Já fez o ENEM antes? */}
       {step === 1 && (
-        <div className="border border-border rounded-xl bg-card p-6 sm:p-8 space-y-6">
-          <div className="space-y-2">
-            <h1 className="font-serif text-3xl font-medium tracking-tight">
-              {firstName
-                ? `${firstName}, você já fez alguma edição do ENEM?`
-                : "Você já fez alguma edição do ENEM?"}
-            </h1>
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              Usamos essa resposta para calibrar seu Radar de Prioridades e
-              escolher o ponto de partida mais útil para a sua rotina.
-            </p>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-4">
-            <button
-              type="button"
-              onClick={() => {
-                setHasPreviousEnem(true);
-                setIncludeHistory(true);
-                setStep(2);
-              }}
-              className="group text-left border border-border hover:border-primary rounded-xl p-5 bg-background/60 hover:bg-primary/5 transition flex flex-col justify-between gap-4"
-            >
-              <div className="space-y-2">
-                <div className="w-9 h-9 rounded-lg bg-primary/12 border border-primary/30 flex items-center justify-center text-primary">
-                  <FileCheck2 className="w-4 h-4" />
-                </div>
-                <h2 className="font-serif text-lg font-medium text-foreground">
-                  Sim, já fiz o ENEM
-                </h2>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Importe rapidamente suas notas anteriores (colando da Página
-                  do Participante ou digitando) e defina suas metas.
-                </p>
-              </div>
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-                Continuar com meu histórico
-                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setHasPreviousEnem(false);
-                setStep(2);
-              }}
-              className="group text-left border border-border hover:border-primary rounded-xl p-5 bg-background/60 hover:bg-primary/5 transition flex flex-col justify-between gap-4"
-            >
-              <div className="space-y-2">
-                <div className="w-9 h-9 rounded-lg bg-primary/12 border border-primary/30 flex items-center justify-center text-primary">
-                  <Compass className="w-4 h-4" />
-                </div>
-                <h2 className="font-serif text-lg font-medium text-foreground">
-                  Não, esta será minha primeira vez / sem histórico
-                </h2>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Defina suas metas e calibre seu plano com uma autoavaliação
-                  rápida ou um Mini-Simulado Diagnóstico (16 questões · 45 min).
-                </p>
-              </div>
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-                Começar do zero
-                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-              </span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* PASSO 2A: Histórico Rápido (Sim, já fiz o ENEM) */}
-      {step === 2 && hasPreviousEnem === true && (
-        <div className="border border-border rounded-xl bg-card p-6 sm:p-8 space-y-6">
-          <div className="space-y-1.5">
-            <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-tight">
-              Traga sua última edição do ENEM
-            </h1>
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <h3 className="font-heading text-lg font-semibold">
+              1. Você já fez o ENEM antes?
+            </h3>
             <p className="text-sm text-muted-foreground">
-              Cole o texto da Versão Impressa / Vista Pedagógica para extração
-              instantânea sem IA, ou preencha as notas manualmente.
+              Se já possui boletim ou PDF da Página do Participante, importamos
+              suas notas automaticamente sem usar IA.
             </p>
           </div>
 
-          {/* Colagem rápida */}
-          <div className="space-y-2.5 rounded-lg border border-border bg-secondary/20 p-4">
-            <label className="text-xs font-medium text-foreground flex items-center gap-1.5">
-              <ClipboardPaste className="w-3.5 h-3.5 text-primary" />
-              Colagem rápida da Página do Participante (100% sem IA)
-            </label>
-            <Textarea
-              rows={4}
-              value={pasteText}
-              onChange={(e) => setPasteText(e.target.value)}
-              placeholder="Cole aqui o texto copiado da tela de resultados do INEP..."
-              className="font-mono text-xs bg-background"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!pasteText.trim()}
-                onClick={handleExtractPaste}
-              >
-                Extrair notas automaticamente
-              </Button>
-              {pasteFeedback && (
-                <span className="text-xs text-primary">{pasteFeedback}</span>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setHasPreviousEnem(true)}
+              className={cn(
+                "p-4 rounded-xl border text-left transition-colors",
+                hasPreviousEnem
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border bg-card hover:border-primary/40",
               )}
-            </div>
-          </div>
-
-          {/* Campos manuais compactos */}
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">Ano</label>
-                <Input
-                  type="number"
-                  min={2009}
-                  max={2030}
-                  value={histYear}
-                  onChange={(e) => setHistYear(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">LC</label>
-                <Input
-                  inputMode="decimal"
-                  placeholder="620"
-                  value={histLc}
-                  onChange={(e) => setHistLc(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">CH</label>
-                <Input
-                  inputMode="decimal"
-                  placeholder="650"
-                  value={histCh}
-                  onChange={(e) => setHistCh(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">CN</label>
-                <Input
-                  inputMode="decimal"
-                  placeholder="590"
-                  value={histCn}
-                  onChange={(e) => setHistCn(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">MT</label>
-                <Input
-                  inputMode="decimal"
-                  placeholder="710"
-                  value={histMt}
-                  onChange={(e) => setHistMt(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">Redação</label>
-                <Input
-                  inputMode="numeric"
-                  placeholder="840"
-                  value={histEssay}
-                  onChange={(e) => setHistEssay(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setStep(1)}
             >
-              <ArrowLeft className="w-3.5 h-3.5 mr-1" />
-              Voltar
-            </Button>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setIncludeHistory(false);
-                  setStep(3);
-                }}
-              >
-                Pular lançamento de notas por enquanto
-              </Button>
-              <Button
-                type="button"
-                onClick={() => {
-                  setIncludeHistory(true);
-                  setStep(3);
-                }}
-              >
-                Continuar para metas
-                <ArrowRight className="w-4 h-4 ml-1.5" />
-              </Button>
-            </div>
+              <div className="font-medium text-sm">Sim, já fiz</div>
+              <div className="text-xs text-muted-foreground mt-0.5">
+                Importar PDF, colar boletim ou digitar notas
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHasPreviousEnem(false)}
+              className={cn(
+                "p-4 rounded-xl border text-left transition-colors",
+                !hasPreviousEnem
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border bg-card hover:border-primary/40",
+              )}
+            >
+              <div className="font-medium text-sm">Não, é minha 1ª vez</div>
+              <div className="text-xs text-muted-foreground mt-0.5">
+                Vamos calibrar sua trilha pelas suas metas
+              </div>
+            </button>
           </div>
+
+          {hasPreviousEnem && (
+            <div className="space-y-3 rounded-xl border border-border bg-secondary/20 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">
+                  Importação rápida (PDF ou Texto do INEP)
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={pdfInputRef}
+                    type="file"
+                    accept="application/pdf"
+                    className="hidden"
+                    onChange={(e) => handlePdfUpload(e.target.files?.[0])}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={pdfLoading}
+                    onClick={() => pdfInputRef.current?.click()}
+                  >
+                    {pdfLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileUp className="w-3.5 h-3.5" />
+                    )}
+                    Enviar PDF
+                  </Button>
+                </div>
+              </div>
+
+              <Textarea
+                rows={3}
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData("text");
+                  if (pasted) {
+                    setTimeout(() => applyParsedText(pasted, "Texto colado"), 10);
+                  }
+                }}
+                placeholder="Cole aqui o texto da Página do Participante (Ctrl+V) ou envie o PDF acima..."
+                className="text-xs"
+              />
+
+              {pasteText.trim() && (
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => applyParsedText(pasteText, "Texto")}
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    Extrair notas do texto
+                  </Button>
+                  {importFeedback && (
+                    <span className="text-xs text-primary font-medium">
+                      {importFeedback}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {!pasteText.trim() && importFeedback && (
+                <p className="text-xs text-primary">{importFeedback}</p>
+              )}
+
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-1">
+                <div>
+                  <label className="text-[11px] text-muted-foreground">Ano</label>
+                  <Input
+                    value={histYear}
+                    onChange={(e) => setHistYear(e.target.value)}
+                    placeholder="2025"
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">LC</label>
+                  <Input
+                    value={histLc}
+                    onChange={(e) => setHistLc(e.target.value)}
+                    placeholder="620"
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">CH</label>
+                  <Input
+                    value={histCh}
+                    onChange={(e) => setHistCh(e.target.value)}
+                    placeholder="650"
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">CN</label>
+                  <Input
+                    value={histCn}
+                    onChange={(e) => setHistCn(e.target.value)}
+                    placeholder="610"
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">MT</label>
+                  <Input
+                    value={histMt}
+                    onChange={(e) => setHistMt(e.target.value)}
+                    placeholder="700"
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">Redação</label>
+                  <Input
+                    value={histEssay}
+                    onChange={(e) => setHistEssay(e.target.value)}
+                    placeholder="880"
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* PASSO DE METAS E ROTINA (Passo 3A se Sim, ou Passo 2B se Não) */}
-      {((step === 3 && hasPreviousEnem === true) ||
-        (step === 2 && hasPreviousEnem === false)) && (
-        <div className="border border-border rounded-xl bg-card p-6 sm:p-8 space-y-6">
-          <div className="space-y-1.5">
-            <h1 className="font-serif text-2xl sm:text-3xl font-medium tracking-tight">
-              Defina seu objetivo e rotina
-            </h1>
+      {/* STEP 2: Curso-alvo + UF */}
+      {step === 2 && (
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <h3 className="font-heading text-lg font-semibold flex items-center gap-2">
+              <GraduationCap className="w-5 h-5 text-primary" />
+              2. Qual é o seu curso-alvo e estado?
+            </h3>
             <p className="text-sm text-muted-foreground">
-              Suas metas por área serão comparadas com seu histórico e simulados
-              no Painel.
+              Calculamos automaticamente os pesos do curso pelas notas de corte
+              reais do nosso catálogo.
             </p>
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
+          <div className="grid sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-9 relative space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">
-                Curso-alvo
+                Curso desejado
               </label>
               <Input
-                placeholder="Ex.: Medicina, Engenharia, Direito"
                 value={targetCourse}
-                onChange={(e) => setTargetCourse(e.target.value)}
+                onFocus={() => setShowSuggestions(true)}
+                onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+                onChange={(e) => {
+                  setTargetCourse(e.target.value);
+                  setShowSuggestions(true);
+                }}
+                placeholder="Ex.: Medicina, Ciência da Computação, Direito..."
               />
+              {showSuggestions && filteredCourses.length > 0 && (
+                <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-44 overflow-y-auto p-1">
+                  {filteredCourses.map((courseName) => (
+                    <button
+                      key={courseName}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setTargetCourse(courseName);
+                        setShowSuggestions(false);
+                      }}
+                      className="w-full text-left px-3 py-1.5 rounded-lg text-xs hover:bg-muted transition-colors"
+                    >
+                      {courseName}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="space-y-1.5">
+            <div className="sm:col-span-3 space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">
-                Língua Estrangeira no 1º Dia
+                UF
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                {(["ingles", "espanhol"] as const).map((lang) => (
-                  <button
-                    key={lang}
-                    type="button"
-                    onClick={() => setPreferredLanguage(lang)}
-                    className={cn(
-                      "h-8 rounded-lg border text-xs font-medium transition",
-                      preferredLanguage === lang
-                        ? "border-primary bg-primary/15 text-foreground"
-                        : "border-input bg-background text-muted-foreground hover:text-foreground",
-                    )}
+              <select
+                value={targetUf}
+                onChange={(e) => setTargetUf(e.target.value)}
+                className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm"
+              >
+                {UF_OPTIONS.map((uf) => (
+                  <option key={uf} value={uf}>
+                    {uf}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {computedWeights ? (
+            <div className="rounded-xl border border-primary/30 bg-primary/5 p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-foreground">
+                  Pesos médios detectados{" "}
+                  {computedWeights.institutionSample
+                    ? `(${computedWeights.institutionSample})`
+                    : ""}
+                </span>
+                {computedWeights.referenceCutoff && (
+                  <span className="font-mono text-primary font-semibold">
+                    Corte ref.: {computedWeights.referenceCutoff}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-5 gap-2 text-center font-mono text-xs">
+                {[
+                  { label: "LC", val: computedWeights.lc },
+                  { label: "CH", val: computedWeights.ch },
+                  { label: "CN", val: computedWeights.cn },
+                  { label: "MT", val: computedWeights.mt },
+                  { label: "RED", val: computedWeights.essay },
+                ].map((w) => (
+                  <div
+                    key={w.label}
+                    className="rounded-lg border border-border bg-card py-1.5"
                   >
-                    {lang === "ingles" ? "Inglês" : "Espanhol"}
-                  </button>
+                    <div className="text-[10px] text-muted-foreground">
+                      {w.label}
+                    </div>
+                    <div className="font-semibold">{w.val}</div>
+                  </div>
                 ))}
               </div>
             </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Dica: escolha uma sugestão da lista para aplicar os pesos oficiais
+              do SiSU/UDESC automaticamente.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* STEP 3: Língua Estrangeira */}
+      {step === 3 && (
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <h3 className="font-heading text-lg font-semibold flex items-center gap-2">
+              <Languages className="w-5 h-5 text-primary" />
+              3. Qual língua estrangeira você escolheu?
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              Filtra automaticamente as 5 questões iniciais de Linguagens nos
+              seus simulados e estudos.
+            </p>
           </div>
 
-          {/* Horas semanais */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-primary" />
-                Horas semanais de estudo
-              </label>
-              <span className="font-mono text-xs font-semibold tabular-nums text-primary">
-                {weeklyStudyHours}h / semana
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {HOUR_PRESETS.map((hrs) => (
-                <button
-                  key={hrs}
-                  type="button"
-                  onClick={() => setWeeklyStudyHours(hrs)}
-                  className={cn(
-                    "px-3 py-1 rounded-md border font-mono text-xs tabular-nums transition",
-                    weeklyStudyHours === hrs
-                      ? "border-primary bg-primary/15 text-foreground font-medium"
-                      : "border-border bg-background text-muted-foreground hover:text-foreground",
+          <div className="grid grid-cols-2 gap-3">
+            {(
+              [
+                {
+                  value: "ingles",
+                  title: "Inglês",
+                  desc: "Questões 01 a 05 (opção Inglês)",
+                },
+                {
+                  value: "espanhol",
+                  title: "Espanhol",
+                  desc: "Questões 01 a 05 (opção Espanhol)",
+                },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setPreferredLanguage(opt.value)}
+                className={cn(
+                  "p-4 rounded-xl border text-left transition-colors",
+                  preferredLanguage === opt.value
+                    ? "border-primary bg-primary/10 text-foreground"
+                    : "border-border bg-card hover:border-primary/40",
+                )}
+              >
+                <div className="font-medium text-sm flex items-center justify-between">
+                  {opt.title}
+                  {preferredLanguage === opt.value && (
+                    <Check className="w-4 h-4 text-primary" />
                   )}
-                >
-                  {hrs}h
-                </button>
-              ))}
-              <Input
-                type="number"
-                min={1}
-                max={80}
-                value={weeklyStudyHours}
-                onChange={(e) =>
-                  setWeeklyStudyHours(Math.max(1, Number(e.target.value) || 1))
-                }
-                className="w-20 font-mono tabular-nums"
-              />
-            </div>
+                </div>
+                <div className="text-xs text-muted-foreground mt-0.5">
+                  {opt.desc}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* STEP 4: Metas por área */}
+      {step === 4 && (
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <h3 className="font-heading text-lg font-semibold flex items-center gap-2">
+              <Target className="w-5 h-5 text-primary" />
+              4. Quais são suas metas de nota por área?
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              Toque em um patamar rápido ou ajuste o valor exato de cada área.
+            </p>
           </div>
 
-          {/* Metas por área */}
-          <div className="space-y-2.5">
-            <label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-              <Target className="w-3.5 h-3.5 text-primary" />
-              Metas de nota por área (0 a 1000)
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {[
-                { label: "LC", value: goalLc, set: setGoalLc },
-                { label: "CH", value: goalCh, set: setGoalCh },
-                { label: "CN", value: goalCn, set: setGoalCn },
-                { label: "MT", value: goalMt, set: setGoalMt },
-                { label: "Redação", value: goalEssay, set: setGoalEssay },
-              ].map((g) => (
-                <div key={g.label} className="space-y-1">
-                  <span className="text-xs text-muted-foreground">
-                    {g.label}
-                  </span>
+          <div className="space-y-3 max-h-[46vh] overflow-y-auto pr-1 folio-scroll">
+            {[
+              { label: "Linguagens (LC)", value: goalLc, setter: setGoalLc },
+              { label: "Ciências Humanas (CH)", value: goalCh, setter: setGoalCh },
+              { label: "Ciências da Natureza (CN)", value: goalCn, setter: setGoalCn },
+              { label: "Matemática (MT)", value: goalMt, setter: setGoalMt },
+              { label: "Redação (INEP)", value: goalEssay, setter: setGoalEssay },
+            ].map((area) => (
+              <div
+                key={area.label}
+                className="rounded-xl border border-border bg-card p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium">{area.label}</span>
                   <Input
                     type="number"
                     min={0}
                     max={1000}
-                    value={g.value}
-                    onChange={(e) => g.set(e.target.value)}
-                    className="font-mono tabular-nums"
+                    value={area.value}
+                    onChange={(e) => area.setter(Number(e.target.value) || 0)}
+                    className="w-20 h-7 text-xs font-mono text-right"
                   />
                 </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-3 pt-3 border-t border-border">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setStep(hasPreviousEnem ? 2 : 1)}
-            >
-              <ArrowLeft className="w-3.5 h-3.5 mr-1" />
-              Voltar
-            </Button>
-
-            {hasPreviousEnem ? (
-              <Button
-                type="button"
-                disabled={submitting}
-                onClick={handleFinishToDashboard}
-              >
-                {submitting ? (
-                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
-                ) : (
-                  <Check className="w-4 h-4 mr-1.5" />
-                )}
-                {submitting ? "Salvando..." : "Concluir e ir para o Painel"}
-              </Button>
-            ) : (
-              <Button type="button" onClick={() => setStep(3)}>
-                Calibrar nível inicial
-                <ArrowRight className="w-4 h-4 ml-1.5" />
-              </Button>
-            )}
+                <div className="flex flex-wrap gap-1.5">
+                  {SCORE_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => area.setter(preset)}
+                      className={cn(
+                        "px-2.5 py-1 rounded-lg font-mono text-xs border transition-colors",
+                        area.value === preset
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-secondary/40 text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
 
-      {/* PASSO 3B: Autoavaliação OU Mini-Simulado Diagnóstico (sem histórico) */}
-      {step === 3 && hasPreviousEnem === false && (
-        <div className="space-y-5">
-          {/* Card destacado: Mini-Simulado Diagnóstico */}
-          <div className="border border-primary/45 bg-primary/8 rounded-xl p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-primary">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Recomendado para calibração real
-                </div>
-                <h2 className="font-serif text-xl font-medium">
-                  Mini-Simulado Diagnóstico (16 questões · 45 min)
-                </h2>
-                <p className="text-xs text-muted-foreground leading-relaxed max-w-xl">
-                  4 questões oficiais de cada área (LC em{" "}
-                  {preferredLanguage === "ingles" ? "Inglês" : "Espanhol"}, CH,
-                  CN e MT). Mapeia seus pontos reais de atenção já no primeiro
-                  dia.
-                </p>
-              </div>
-              <Button
-                type="button"
-                size="lg"
-                disabled={startingDiagnostic || submitting}
-                onClick={handleFinishAndStartDiagnostic}
-                className="shrink-0"
-              >
-                {startingDiagnostic ? (
-                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
-                ) : (
-                  <Play className="w-4 h-4 mr-1.5" />
-                )}
-                {startingDiagnostic
-                  ? "Preparando caderno..."
-                  : "Fazer Mini-Simulado Diagnóstico"}
-              </Button>
-            </div>
+      {/* STEP 5: Disponibilidade real */}
+      {step === 5 && (
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <h3 className="font-heading text-lg font-semibold flex items-center gap-2">
+              <Clock className="w-5 h-5 text-primary" />
+              5. Qual é a sua disponibilidade real de estudo?
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              Definimos sua meta diária de questões e carga semanal para evitar
+              atrasos ou sobrecarga.
+            </p>
           </div>
 
-          {/* Alternativa: Autoavaliação rápida das áreas */}
-          <div className="border border-border rounded-xl bg-card p-6 sm:p-7 space-y-5">
-            <div className="space-y-1">
-              <h2 className="font-serif text-xl font-medium">
-                Ou faça uma autoavaliação rápida agora
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Indique seu nível atual em cada área para calibrarmos seu Radar
-                de Prioridades imediatamente.
-              </p>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                Dias disponíveis por semana
+              </label>
+              <div className="grid grid-cols-5 gap-2">
+                {DAYS_OPTIONS.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setStudyDaysPerWeek(d)}
+                    className={cn(
+                      "py-2.5 rounded-xl border font-mono text-sm transition-colors",
+                      studyDaysPerWeek === d
+                        ? "border-primary bg-primary/10 text-foreground font-semibold"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {d}d
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="space-y-3">
-              {AREAS_SELF_ASSESSMENT.map((area) => (
-                <div
-                  key={area.key}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-border bg-background/60 px-4 py-3"
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                Tempo líquido por dia
+              </label>
+              <div className="grid grid-cols-4 gap-2">
+                {MINUTES_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setMinutesPerDay(opt.value)}
+                    className={cn(
+                      "py-2.5 rounded-xl border text-xs font-medium transition-colors",
+                      minutesPerDay === opt.value
+                        ? "border-primary bg-primary/10 text-foreground"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-primary/30 bg-primary/5 p-3.5 flex items-center justify-between">
+              <span className="text-xs text-muted-foreground">
+                Meta automática calculada:
+              </span>
+              <span className="font-mono text-sm font-semibold text-primary">
+                {scheduleSummary.dailyGoalQuestions} questões/dia ·{" "}
+                {scheduleSummary.weeklyStudyHours}h/semana
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 6: Maior gargalo atual */}
+      {step === 6 && (
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <h3 className="font-heading text-lg font-semibold flex items-center gap-2">
+              <Wrench className="w-5 h-5 text-primary" />
+              6. Qual é o seu maior gargalo hoje?
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              Usamos isso para priorizar sua recomendação diária no Painel.
+            </p>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            {BOTTLENECK_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setMainBottleneck(opt.value)}
+                className={cn(
+                  "p-4 rounded-xl border text-left transition-colors",
+                  mainBottleneck === opt.value
+                    ? "border-primary bg-primary/10 text-foreground"
+                    : "border-border bg-card hover:border-primary/40",
+                )}
+              >
+                <div className="font-medium text-sm flex items-center justify-between">
+                  {opt.title}
+                  {mainBottleneck === opt.value && (
+                    <Check className="w-4 h-4 text-primary" />
+                  )}
+                </div>
+                <div className="text-xs text-muted-foreground mt-1">
+                  {opt.desc}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* STEP 7: Perfil de cotas rápido opcional */}
+      {step === 7 && (
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <h3 className="font-heading text-lg font-semibold flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-primary" />
+              7. Perfil de cotas e programas (opcional)
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              Pré-configura o Simulador de Ingresso (SiSU, ProUni, UDESC e
+              Universidade Gratuita).
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            {QUOTA_ITEMS.map((item) => {
+              const checked = Boolean(quotaProfile[item.key]);
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() =>
+                    setQuotaProfile((prev) => ({
+                      ...prev,
+                      [item.key]: !prev[item.key],
+                    }))
+                  }
+                  className={cn(
+                    "w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors",
+                    checked
+                      ? "border-primary bg-primary/10 text-foreground"
+                      : "border-border bg-card hover:border-primary/40",
+                  )}
                 >
                   <div>
-                    <p className="text-sm font-medium text-foreground">
-                      {area.label}
-                    </p>
-                    <p className="text-xs text-muted-foreground">{area.hint}</p>
+                    <div className="text-sm font-medium">{item.label}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {item.hint}
+                    </div>
                   </div>
-
-                  <div className="inline-flex rounded-lg border border-border bg-secondary/40 p-0.5 shrink-0">
-                    {LEVEL_OPTIONS.map((opt) => {
-                      const selected = selfAssessment[area.key] === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() =>
-                            setSelfAssessment((prev) => ({
-                              ...prev,
-                              [area.key]: opt.value,
-                            }))
-                          }
-                          className={cn(
-                            "px-2.5 py-1 rounded-md text-xs font-medium transition",
-                            selected
-                              ? "bg-primary text-primary-foreground"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
+                  <div
+                    className={cn(
+                      "size-5 rounded-md border flex items-center justify-center shrink-0",
+                      checked
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border",
+                    )}
+                  >
+                    {checked && <Check className="w-3.5 h-3.5" />}
                   </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between gap-3 pt-3 border-t border-border">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setStep(2)}
-              >
-                <ArrowLeft className="w-3.5 h-3.5 mr-1" />
-                Voltar
-              </Button>
-
-              <Button
-                type="button"
-                disabled={submitting || startingDiagnostic}
-                onClick={handleFinishToDashboard}
-              >
-                {submitting ? (
-                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
-                ) : (
-                  <Check className="w-4 h-4 mr-1.5" />
-                )}
-                {submitting ? "Salvando..." : "Salvar e ir para o Painel"}
-              </Button>
-            </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
+
+      {error && (
+        <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded-lg px-3 py-2">
+          {error}
+        </p>
+      )}
+
+      {/* Navigation Footer */}
+      <div className="flex items-center justify-between gap-3 pt-2 border-t border-border">
+        <Button
+          type="button"
+          variant="outline"
+          size="md"
+          disabled={step === 1 || saving}
+          onClick={() => setStep((s) => Math.max(1, s - 1))}
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Voltar
+        </Button>
+
+        {step < totalSteps ? (
+          <Button
+            type="button"
+            size="md"
+            onClick={() => setStep((s) => Math.min(totalSteps, s + 1))}
+          >
+            Continuar
+            <ArrowRight className="w-4 h-4" />
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            size="lg"
+            disabled={saving}
+            onClick={handleFinish}
+          >
+            {saving ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Salvando...
+              </>
+            ) : (
+              <>
+                <Check className="w-4 h-4" />
+                Concluir Diagnóstico
+              </>
+            )}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

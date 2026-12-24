@@ -9,6 +9,10 @@ const PROTECTED_PREFIXES = [
   "/revisao",
   "/formulas",
   "/perfil",
+  "/historico",
+  "/ingresso",
+  "/guia",
+  "/onboarding",
 ];
 
 export async function updateSession(request: NextRequest) {

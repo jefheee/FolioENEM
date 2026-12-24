@@ -80,6 +80,14 @@ interface AdmissionWorkspaceProps {
   simulations: SimulationScoreOption[];
   gradedEssays: GradedEssayOption[];
   targetCourse: string | null;
+  targetUf?: string | null;
+  initialQuotaProfile?: {
+    escolaPublica?: boolean;
+    baixaRenda?: boolean;
+    ppi?: boolean;
+    pcd?: boolean;
+    scResident?: boolean;
+  } | null;
 }
 
 type ScoreSource = "oficial" | "simulados" | "livre";
@@ -154,6 +162,8 @@ export function AdmissionWorkspace({
   simulations,
   gradedEssays,
   targetCourse,
+  targetUf,
+  initialQuotaProfile,
 }: AdmissionWorkspaceProps) {
   const validSims = useMemo(
     () => simulations.filter((s) => s.estimatedTriScore !== null),
@@ -192,16 +202,16 @@ export function AdmissionWorkspace({
   // Quota & Profile Assistant state
   const [quotaPanelOpen, setQuotaPanelOpen] = useState(false);
   const [quotaProfile, setQuotaProfile] = useState<QuotaProfile>({
-    publicSchool: false,
-    incomePerCapitaSM: 3.5,
-    isPPIOrQuilombola: false,
-    isPcD: false,
-    livesInSC: true,
+    publicSchool: initialQuotaProfile?.escolaPublica ?? false,
+    incomePerCapitaSM: initialQuotaProfile?.baixaRenda ? 0.8 : 3.5,
+    isPPIOrQuilombola: initialQuotaProfile?.ppi ?? false,
+    isPcD: initialQuotaProfile?.pcd ?? false,
+    livesInSC: initialQuotaProfile?.scResident ?? (targetUf ? targetUf === "SC" : true),
     hasDegree: false,
   });
 
   // Tab 1 filters
-  const [ufFilter, setUfFilter] = useState<string>("ALL");
+  const [ufFilter, setUfFilter] = useState<string>(targetUf || "ALL");
   const [programFilter, setProgramFilter] = useState<string>("ALL");
   const [shiftFilter, setShiftFilter] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");

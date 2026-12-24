@@ -1,29 +1,26 @@
-import { AppShell } from "@/components/shared/AppShell";
+import { Suspense } from "react";
 import { requireUser } from "@/lib/supabase/require-user";
+import { getWorkspaceBootstrapData } from "@/lib/workspace/bootstrap";
+import { WorkspaceProvider } from "@/lib/store/workspace-store";
+import { WorkspaceShell } from "@/components/shell/WorkspaceShell";
 
 export default async function ProtectedAppLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { user, profile } = await requireUser();
-
-  const userName =
-    profile?.full_name ??
-    (user.user_metadata?.full_name as string | undefined) ??
-    (user.user_metadata?.name as string | undefined) ??
-    user.email ??
-    "Estudante";
-
-  const userAvatar =
-    profile?.avatar_url ??
-    (user.user_metadata?.avatar_url as string | undefined) ??
-    (user.user_metadata?.picture as string | undefined) ??
-    null;
+  const { supabase, user, profile } = await requireUser();
+  const initialData = await getWorkspaceBootstrapData(
+    supabase,
+    user,
+    (profile as Record<string, unknown> | null) ?? null,
+  );
 
   return (
-    <AppShell userName={userName} userAvatar={userAvatar}>
-      {children}
-    </AppShell>
+    <Suspense fallback={<div className="h-dvh w-full bg-background" />}>
+      <WorkspaceProvider initialData={initialData}>
+        <WorkspaceShell>{children}</WorkspaceShell>
+      </WorkspaceProvider>
+    </Suspense>
   );
 }

@@ -5,6 +5,15 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { estimateTriScore, type CalibratedItem } from "@/lib/pedagogy/irt";
 
+const BookletThemeSchema = z.enum([
+  "azul",
+  "amarelo",
+  "branco",
+  "rosa",
+  "verde",
+  "cinza",
+]);
+
 const CreateSimulationSchema = z.object({
   mode: z.enum(["oficial_dia1", "oficial_dia2", "personalizado", "diagnostico"]),
   examId: z.string().uuid().optional().nullable(),
@@ -13,17 +22,54 @@ const CreateSimulationSchema = z.object({
   customAreas: z.array(z.enum(["LC", "CH", "CN", "MT"])).optional(),
   customCount: z.number().int().min(5).max(90).optional(),
   customMinutes: z.number().int().min(10).max(360).optional(),
+  includeEssay: z.boolean().optional().default(false),
+  bookletTheme: BookletThemeSchema.optional(),
 });
 
-function shuffleInPlace<T>(arr: T[]): T[] {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
+async function drawRandomQuestionsForArea(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  area: "LC" | "CH" | "CN" | "MT",
+  language: "ingles" | "espanhol",
+  limit: number,
+  excludeIds: string[] = [],
+): Promise<string[]> {
+  if (limit <= 0) return [];
+
+  const { data: unseenRows } = await supabase.rpc("get_random_questions", {
+    p_area: area,
+    p_status: "unanswered",
+    p_language: language,
+    p_limit: limit,
+    p_exclude_ids: excludeIds.length > 0 ? excludeIds : null,
+  });
+
+  const picked: string[] = ((unseenRows ?? []) as Array<{ id: string }>).map((r) =>
+    String(r.id),
+  );
+
+  if (picked.length < limit) {
+    const remaining = limit - picked.length;
+    const combinedExclude = [...excludeIds, ...picked];
+    const { data: fallbackRows } = await supabase.rpc("get_random_questions", {
+      p_area: area,
+      p_status: "all",
+      p_language: language,
+      p_limit: remaining,
+      p_exclude_ids: combinedExclude.length > 0 ? combinedExclude : null,
+    });
+
+    for (const r of (fallbackRows ?? []) as Array<{ id: string }>) {
+      const id = String(r.id);
+      if (!picked.includes(id)) {
+        picked.push(id);
+      }
+    }
   }
-  return arr;
+
+  return picked;
 }
 
-export async function createSimulation(input: z.infer<typeof CreateSimulationSchema>) {
+export async function createSimulation(input: z.input<typeof CreateSimulationSchema>) {
   const parsed = CreateSimulationSchema.parse(input);
   const supabase = await createClient();
   const {
@@ -33,6 +79,8 @@ export async function createSimulation(input: z.infer<typeof CreateSimulationSch
 
   let questionIds: string[] = [];
   let durationSeconds = 19800; // 5h30 padrão Dia 1
+  let customEssayTheme: string | null = null;
+  let customEssaySupportingTexts: unknown[] | null = null;
 
   if (parsed.mode === "oficial_dia1" || parsed.mode === "oficial_dia2") {
     if (!parsed.examId) throw new Error("Selecione um caderno oficial.");
@@ -54,48 +102,98 @@ export async function createSimulation(input: z.infer<typeof CreateSimulationSch
     durationSeconds = 45 * 60;
     const diagnosticAreas = ["LC", "CH", "CN", "MT"] as const;
 
-    const results = await Promise.all(
+    const perArea = await Promise.all(
       diagnosticAreas.map((area) =>
-        supabase
-          .from("questions")
-          .select("id, language")
-          .eq("area", area)
-          .limit(120),
+        drawRandomQuestionsForArea(supabase, area, parsed.languageChoice, 4),
       ),
     );
+    questionIds = perArea.flat();
 
-    const selected: string[] = [];
-    for (let idx = 0; idx < diagnosticAreas.length; idx++) {
-      const { data: areaRows, error: areaErr } = results[idx];
-      if (areaErr || !areaRows?.length) continue;
-
-      const eligible = areaRows.filter(
-        (q) => q.language === null || q.language === parsed.languageChoice,
-      );
-      shuffleInPlace(eligible);
-      selected.push(...eligible.slice(0, 4).map((q) => q.id));
-    }
-
-    if (selected.length === 0) {
+    if (questionIds.length === 0) {
       throw new Error("Não há questões suficientes no acervo para gerar o diagnóstico.");
     }
-    questionIds = selected;
   } else {
-    const areas = parsed.customAreas?.length ? parsed.customAreas : ["LC", "CH", "CN", "MT"];
+    const orderedAreaPool: Array<"LC" | "CH" | "CN" | "MT"> = ["LC", "CH", "CN", "MT"];
+    const requestedAreas = parsed.customAreas?.length
+      ? orderedAreaPool.filter((a) => parsed.customAreas!.includes(a))
+      : orderedAreaPool;
+    const areas = requestedAreas.length > 0 ? requestedAreas : orderedAreaPool;
     const count = parsed.customCount ?? 30;
     durationSeconds = (parsed.customMinutes ?? 90) * 60;
 
-    const { data: qs, error } = await supabase
-      .from("questions")
-      .select("id, language")
-      .in("area", areas)
-      .limit(400);
+    const baseQuota = Math.floor(count / areas.length);
+    const remainder = count % areas.length;
 
-    if (error || !qs?.length) throw new Error("Nenhuma questão encontrada para os filtros.");
+    const perArea = await Promise.all(
+      areas.map((area, idx) =>
+        drawRandomQuestionsForArea(
+          supabase,
+          area,
+          parsed.languageChoice,
+          baseQuota + (idx < remainder ? 1 : 0),
+        ),
+      ),
+    );
 
-    const filtered = qs.filter((q) => q.language === null || q.language === parsed.languageChoice);
-    shuffleInPlace(filtered);
-    questionIds = filtered.slice(0, count).map((q) => q.id);
+    questionIds = perArea.flat();
+
+    // Se alguma área tinha menos questões que a cota, completa com as demais áreas
+    if (questionIds.length < count) {
+      for (const area of areas) {
+        if (questionIds.length >= count) break;
+        const extra = await drawRandomQuestionsForArea(
+          supabase,
+          area,
+          parsed.languageChoice,
+          count - questionIds.length,
+          questionIds,
+        );
+        questionIds.push(...extra);
+      }
+    }
+
+    if (questionIds.length === 0) {
+      throw new Error("Nenhuma questão encontrada para os filtros.");
+    }
+
+    if (parsed.includeEssay) {
+      const { data: themes } = await supabase
+        .from("essay_themes")
+        .select("id, title, supporting_texts_json");
+
+      if (themes && themes.length > 0) {
+        const pickedTheme = themes[Math.floor(Math.random() * themes.length)];
+        customEssayTheme = pickedTheme.title ?? null;
+        customEssaySupportingTexts = Array.isArray(pickedTheme.supporting_texts_json)
+          ? pickedTheme.supporting_texts_json
+          : [];
+      } else {
+        customEssayTheme =
+          "Desafios para a valorização da educação e inclusão digital no Brasil contemporâneo";
+        customEssaySupportingTexts = [];
+      }
+    }
+  }
+
+  const initialState: Record<string, unknown> = {
+    questionIds,
+    answers: {},
+    crossed: {},
+    flagged: [],
+    highlights: {},
+    drawingsByPage: {},
+    fontScale: 1,
+    currentPage: 0,
+    essayDraft: "",
+    essayFinal: "",
+  };
+
+  if (parsed.bookletTheme) {
+    initialState.bookletTheme = parsed.bookletTheme;
+  }
+  if (customEssayTheme) {
+    initialState.customEssayTheme = customEssayTheme;
+    initialState.customEssaySupportingTexts = customEssaySupportingTexts ?? [];
   }
 
   const { data: sim, error: insErr } = await supabase
@@ -109,15 +207,7 @@ export async function createSimulation(input: z.infer<typeof CreateSimulationSch
       language_choice: parsed.languageChoice,
       duration_seconds: durationSeconds,
       remaining_seconds: durationSeconds,
-      state_json: {
-        questionIds,
-        answers: {},
-        crossed: {},
-        flagged: [],
-        highlights: {},
-        essayDraft: "",
-        essayFinal: "",
-      },
+      state_json: initialState,
     })
     .select("id")
     .single();
@@ -139,11 +229,24 @@ export async function saveSimulationState(
   } = await supabase.auth.getUser();
   if (!user) throw new Error("Não autenticado.");
 
+  const { data: existing } = await supabase
+    .from("simulations")
+    .select("state_json")
+    .eq("id", simulationId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  const prevState = (existing?.state_json ?? {}) as Record<string, unknown>;
+  const mergedState: Record<string, unknown> = {
+    ...prevState,
+    ...stateJson,
+  };
+
   const { error } = await supabase
     .from("simulations")
     .update({
       remaining_seconds: Math.max(0, Math.round(remainingSeconds)),
-      state_json: stateJson,
+      state_json: mergedState,
     })
     .eq("id", simulationId)
     .eq("user_id", user.id)
@@ -161,6 +264,13 @@ export async function finishSimulation(
     answers: Record<string, string>;
     crossed?: Record<string, string[]>;
     flagged?: string[];
+    highlights?: Record<string, string[]>;
+    drawingsByPage?: Record<string, unknown>;
+    fontScale?: number;
+    currentPage?: number;
+    bookletTheme?: string;
+    customEssayTheme?: string | null;
+    customEssaySupportingTexts?: unknown[] | null;
     essayDraft?: string;
     essayFinal?: string;
   },
@@ -170,6 +280,15 @@ export async function finishSimulation(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) throw new Error("Não autenticado.");
+
+  const { data: existingSim } = await supabase
+    .from("simulations")
+    .select("state_json")
+    .eq("id", simulationId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  const prevState = (existingSim?.state_json ?? {}) as Record<string, unknown>;
 
   const { data: questions } = await supabase
     .from("questions")
@@ -221,7 +340,11 @@ export async function finishSimulation(
       remaining_seconds: Math.max(0, Math.round(remainingSeconds)),
       raw_score: rawScore,
       estimated_tri_score: triScore,
-      state_json: { ...finalState, coherencePct },
+      state_json: {
+        ...prevState,
+        ...finalState,
+        coherencePct,
+      },
     })
     .eq("id", simulationId)
     .eq("user_id", user.id);

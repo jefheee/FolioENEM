@@ -1,21 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Compass,
   FileText,
+  History,
+  PenTool,
   SlidersHorizontal,
+  Sparkles,
 } from "lucide-react";
 import { createSimulation } from "@/app/actions/simulation";
-import { createDiagnosticSimulation } from "@/app/actions/onboarding";
+import { useWorkspace } from "@/lib/store/workspace-store";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  BOOKLET_COLORS_BY_DAY,
   getBookletTheme,
   normalizeBookletThemeKey,
   type BookletThemeKey,
@@ -45,16 +50,33 @@ export interface SimulationSummary {
   exam_title?: string | null;
 }
 
+const ALL_BOOKLET_COLORS: BookletThemeKey[] = [
+  "azul",
+  "amarelo",
+  "branco",
+  "rosa",
+  "verde",
+  "cinza",
+];
+
+const YEARS_PER_PAGE = 6;
+
 export function SimuladosHub({
-  exams,
-  history,
-  defaultLanguage,
+  exams: examsProp,
+  history: historyProp,
+  defaultLanguage: defaultLanguageProp,
 }: {
-  exams: ExamRow[];
-  history: SimulationSummary[];
-  defaultLanguage: "ingles" | "espanhol";
+  exams?: ExamRow[];
+  history?: SimulationSummary[];
+  defaultLanguage?: "ingles" | "espanhol";
 }) {
   const router = useRouter();
+  const { data } = useWorkspace();
+
+  const exams = examsProp ?? data.simulados.exams;
+  const history = historyProp ?? data.simulados.history;
+  const defaultLanguage = defaultLanguageProp ?? data.profile.preferred_language;
+
   const [selectedExamId, setSelectedExamId] = useState<string>(exams[0]?.id ?? "");
   const [bookletColor, setBookletColor] = useState<BookletThemeKey>(() =>
     normalizeBookletThemeKey(
@@ -62,70 +84,95 @@ export function SimuladosHub({
       exams[0]?.day === 2 ? 2 : 1,
     ),
   );
-  const [languageChoice, setLanguageChoice] = useState<"ingles" | "espanhol">(defaultLanguage);
+  const [languageChoice, setLanguageChoice] = useState<"ingles" | "espanhol">(
+    defaultLanguage,
+  );
   const [essayOrder, setEssayOrder] = useState<"inicio" | "livre" | "fim">("livre");
 
-  const [customAreas, setCustomAreas] = useState<Array<"LC" | "CH" | "CN" | "MT">>(["CN", "MT"]);
-  const [customCount, setCustomCount] = useState(30);
-  const [customMinutes, setCustomMinutes] = useState(90);
+  const [customAreas, setCustomAreas] = useState<Array<"LC" | "CH" | "CN" | "MT">>([
+    "LC",
+    "CH",
+    "CN",
+    "MT",
+  ]);
+  const [customCount, setCustomCount] = useState(45);
+  const [customMinutes, setCustomMinutes] = useState(150);
+  const [includeEssay, setIncludeEssay] = useState(false);
 
-  const [starting, setStarting] = useState(false);
-  const [startingDiagnostic, setStartingDiagnostic] = useState(false);
+  const [officialPage, setOfficialPage] = useState(0);
+  const [startingKey, setStartingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const selectedExam = exams.find((e) => e.id === selectedExamId) ?? null;
+  const selectedExam = exams.find((e) => e.id === selectedExamId) ?? exams[0] ?? null;
 
-  const startDiagnostic = async () => {
-    setStartingDiagnostic(true);
-    setError(null);
-    try {
-      const res = await createDiagnosticSimulation(languageChoice);
-      router.push(`/simulados/${res.simulationId}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao iniciar diagnóstico.");
-      setStartingDiagnostic(false);
+  // Group official exams by year for compact paginated view
+  const examsByYear = useMemo(() => {
+    const map = new Map<number, ExamRow[]>();
+    for (const ex of exams) {
+      const list = map.get(ex.year) ?? [];
+      list.push(ex);
+      map.set(ex.year, list);
     }
-  };
+    return Array.from(map.entries())
+      .sort((a, b) => b[0] - a[0])
+      .map(([year, list]) => ({
+        year,
+        items: list.sort((a, b) => a.day - b.day),
+      }));
+  }, [exams]);
 
-  const startOfficial = async () => {
-    if (!selectedExam) return;
-    setStarting(true);
+  const totalOfficialPages = Math.max(
+    1,
+    Math.ceil(examsByYear.length / YEARS_PER_PAGE),
+  );
+  const visibleYears = examsByYear.slice(
+    officialPage * YEARS_PER_PAGE,
+    (officialPage + 1) * YEARS_PER_PAGE,
+  );
+
+  const handleStartPreset = async (
+    presetKey: string,
+    payload: Parameters<typeof createSimulation>[0],
+  ) => {
+    setStartingKey(presetKey);
     setError(null);
     try {
       const res = await createSimulation({
-        mode: selectedExam.day === 1 ? "oficial_dia1" : "oficial_dia2",
-        examId: selectedExam.id,
-        essayOrder,
+        ...payload,
         languageChoice,
+        bookletTheme: bookletColor,
       });
       router.push(`/simulados/${res.simulationId}?cor=${bookletColor}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao iniciar simulado.");
-      setStarting(false);
+      setStartingKey(null);
     }
   };
 
-  const startCustom = async () => {
+  const handleStartCustom = async () => {
     if (customAreas.length === 0) {
       setError("Selecione ao menos uma área.");
       return;
     }
-    setStarting(true);
-    setError(null);
-    try {
-      const res = await createSimulation({
-        mode: "personalizado",
-        essayOrder: "livre",
-        languageChoice,
-        customAreas,
-        customCount,
-        customMinutes,
-      });
-      router.push(`/simulados/${res.simulationId}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao iniciar simulado.");
-      setStarting(false);
-    }
+    await handleStartPreset("custom", {
+      mode: "personalizado",
+      essayOrder: includeEssay ? essayOrder : "livre",
+      languageChoice,
+      customAreas,
+      customCount,
+      customMinutes,
+      includeEssay,
+    });
+  };
+
+  const handleStartOfficial = async () => {
+    if (!selectedExam) return;
+    await handleStartPreset("official", {
+      mode: selectedExam.day === 1 ? "oficial_dia1" : "oficial_dia2",
+      examId: selectedExam.id,
+      essayOrder,
+      languageChoice,
+    });
   };
 
   const toggleArea = (a: "LC" | "CH" | "CN" | "MT") => {
@@ -136,138 +183,293 @@ export function SimuladosHub({
 
   const getModeLabel = (s: SimulationSummary) => {
     if (s.exam_title) return s.exam_title;
-    if (s.mode === "diagnostico") return "Mini-Simulado Diagnóstico (16 questões)";
+    if (s.mode === "diagnostico") return "Diagnóstico Rápido (16 questões)";
     return "Simulado Personalizado";
   };
 
+  const isBusy = startingKey !== null;
+
   return (
-    <div className="space-y-6">
-      {/* Mini-Simulado Diagnóstico Highlight Card */}
-      <section className="border border-primary/40 rounded-lg p-5 bg-card flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5 max-w-2xl">
-          <div className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-primary">
-            <Compass className="w-3.5 h-3.5" />
-            Calibração Rápida · Ideal para Iniciantes ou Recalibração
-          </div>
-          <h2 className="font-serif text-xl sm:text-2xl font-medium text-foreground">
-            Mini-Simulado Diagnóstico (16 questões · 45 min)
-          </h2>
-          <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-            4 questões oficiais de cada área (LC, CH, CN e MT) para mapear seu nível atual
-            e calibrar automaticamente o seu Radar de Prioridades no Painel.
+    <div className="h-full flex flex-col gap-3 overflow-hidden">
+      {/* Compact Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div>
+          <h1 className="font-serif text-xl sm:text-2xl font-medium text-foreground leading-tight">
+            Simulados ENEM
+          </h1>
+          <p className="text-xs text-muted-foreground">
+            Caderno oficial paginado com folha A4, marca-texto, anotações e correção TRI.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <div className="flex items-center rounded-md border border-border bg-background p-0.5 text-xs">
-            {(["ingles", "espanhol"] as const).map((lang) => (
-              <button
-                key={lang}
-                type="button"
-                onClick={() => setLanguageChoice(lang)}
-                className={cn(
-                  "px-2.5 py-1 rounded text-xs font-medium transition-colors",
-                  languageChoice === lang
-                    ? "bg-secondary text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {lang === "ingles" ? "Inglês" : "Espanhol"}
-              </button>
-            ))}
-          </div>
+        {error && (
+          <p className="text-xs text-destructive border border-destructive/40 rounded-lg px-3 py-1.5 bg-destructive/10">
+            {error}
+          </p>
+        )}
+      </div>
 
-          <Button
-            type="button"
-            disabled={startingDiagnostic || starting}
-            onClick={startDiagnostic}
-          >
-            {startingDiagnostic ? "Montando diagnóstico..." : "Iniciar Diagnóstico"}
-            <ArrowRight className="w-4 h-4 ml-1.5" />
-          </Button>
-        </div>
-      </section>
-
-      {error && (
-        <p className="text-xs text-destructive border border-destructive/40 rounded-md px-3 py-2 bg-destructive/10">
-          {error}
-        </p>
-      )}
-
-      <Tabs defaultValue="oficial" className="space-y-6">
-        <TabsList className="flex-wrap h-auto">
-          <TabsTrigger value="oficial">Provas Oficiais (Dia 1 / Dia 2)</TabsTrigger>
-          <TabsTrigger value="personalizado">Simulado Personalizado</TabsTrigger>
-          <TabsTrigger value="historico">Histórico ({history.length})</TabsTrigger>
+      <Tabs
+        defaultValue="personalizado"
+        className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden"
+      >
+        <TabsList className="shrink-0 w-fit">
+          <TabsTrigger value="personalizado" className="gap-1.5">
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Simulado Personalizado
+          </TabsTrigger>
+          <TabsTrigger value="oficial" className="gap-1.5">
+            <BookOpen className="w-3.5 h-3.5" />
+            Cadernos Oficiais (2009–2026)
+          </TabsTrigger>
+          <TabsTrigger value="historico" className="gap-1.5">
+            <History className="w-3.5 h-3.5" />
+            Histórico ({history.length})
+          </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="oficial" className="grid lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-7 border border-border rounded-lg p-5 bg-card space-y-3">
-            <h2 className="font-serif text-xl font-medium text-foreground">
-              Escolha o Caderno Oficial (2009–2026)
-            </h2>
-            <div className="max-h-[420px] overflow-y-auto space-y-2 pr-1">
-              {exams.map((ex) => {
-                const active = ex.id === selectedExamId;
-                return (
-                  <button
-                    key={ex.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedExamId(ex.id);
-                      setBookletColor(
-                        normalizeBookletThemeKey(
-                          ex.booklet_theme,
-                          ex.day === 2 ? 2 : 1,
-                        ),
-                      );
-                    }}
-                    className={cn(
-                      "w-full text-left border rounded-md p-3.5 transition flex items-center justify-between gap-3",
-                      active
-                        ? "border-primary bg-primary/10"
-                        : "border-border bg-background/50 hover:border-muted-foreground/50",
-                    )}
-                  >
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="font-medium text-sm text-foreground">{ex.title}</div>
-                      {ex.essay_theme && (
-                        <div className="text-xs text-muted-foreground line-clamp-1">
-                          Redação: {ex.essay_theme}
-                        </div>
-                      )}
-                    </div>
-                    <div className="text-right font-mono text-xs text-muted-foreground shrink-0">
-                      <div>{ex.total_questions} q.</div>
-                      <div>{ex.day === 1 ? "5h30" : "5h00"}</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+        {/* TAB 1: SIMULADO PERSONALIZADO (DEFAULT) */}
+        <TabsContent
+          value="personalizado"
+          className="flex-1 min-h-0 overflow-y-auto folio-scroll pr-1 space-y-3"
+        >
+          {/* 4 One-Click Presets */}
+          <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() =>
+                handleStartPreset("dia1", {
+                  mode: "personalizado",
+                  customAreas: ["LC", "CH"],
+                  customCount: 90,
+                  customMinutes: 330,
+                  includeEssay: true,
+                  essayOrder,
+                  languageChoice,
+                })
+              }
+              className="text-left border border-border hover:border-primary/60 rounded-lg p-3.5 bg-card transition-colors flex flex-col justify-between gap-2 group disabled:opacity-60"
+            >
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-primary font-semibold">
+                    Preset · Dia 1
+                  </span>
+                  <PenTool className="w-3.5 h-3.5 text-primary shrink-0" />
+                </div>
+                <div className="font-serif text-base font-medium text-foreground">
+                  {startingKey === "dia1" ? "Gerando caderno..." : "Dia 1 Completo"}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  90q (LC + CH) + Redação · 5h30
+                </p>
+              </div>
+              <div className="flex items-center text-xs font-medium text-primary">
+                Iniciar agora
+                <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() =>
+                handleStartPreset("dia2", {
+                  mode: "personalizado",
+                  customAreas: ["CN", "MT"],
+                  customCount: 90,
+                  customMinutes: 300,
+                  includeEssay: false,
+                  essayOrder: "livre",
+                  languageChoice,
+                })
+              }
+              className="text-left border border-border hover:border-primary/60 rounded-lg p-3.5 bg-card transition-colors flex flex-col justify-between gap-2 group disabled:opacity-60"
+            >
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-primary font-semibold">
+                    Preset · Dia 2
+                  </span>
+                  <FileText className="w-3.5 h-3.5 text-primary shrink-0" />
+                </div>
+                <div className="font-serif text-base font-medium text-foreground">
+                  {startingKey === "dia2" ? "Gerando caderno..." : "Dia 2 Completo"}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  90q (CN + MT) · 5h00
+                </p>
+              </div>
+              <div className="flex items-center text-xs font-medium text-primary">
+                Iniciar agora
+                <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() =>
+                handleStartPreset("meio", {
+                  mode: "personalizado",
+                  customAreas: ["LC", "CH", "CN", "MT"],
+                  customCount: 45,
+                  customMinutes: 150,
+                  includeEssay: false,
+                  essayOrder: "livre",
+                  languageChoice,
+                })
+              }
+              className="text-left border border-border hover:border-primary/60 rounded-lg p-3.5 bg-card transition-colors flex flex-col justify-between gap-2 group disabled:opacity-60"
+            >
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-primary font-semibold">
+                    Preset · Treino
+                  </span>
+                  <Clock className="w-3.5 h-3.5 text-primary shrink-0" />
+                </div>
+                <div className="font-serif text-base font-medium text-foreground">
+                  {startingKey === "meio" ? "Gerando caderno..." : "Meio Simulado"}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  45q inéditas (4 áreas) · 2h30
+                </p>
+              </div>
+              <div className="flex items-center text-xs font-medium text-primary">
+                Iniciar agora
+                <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() =>
+                handleStartPreset("diagnostico", {
+                  mode: "diagnostico",
+                  essayOrder: "livre",
+                  languageChoice,
+                })
+              }
+              className="text-left border border-primary/40 hover:border-primary rounded-lg p-3.5 bg-primary/5 transition-colors flex flex-col justify-between gap-2 group disabled:opacity-60"
+            >
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-primary font-semibold">
+                    Calibração TRI
+                  </span>
+                  <Compass className="w-3.5 h-3.5 text-primary shrink-0" />
+                </div>
+                <div className="font-serif text-base font-medium text-foreground">
+                  {startingKey === "diagnostico"
+                    ? "Montando diagnóstico..."
+                    : "Diagnóstico Rápido"}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  16q (4 por área) · 45min
+                </p>
+              </div>
+              <div className="flex items-center text-xs font-medium text-primary">
+                Iniciar agora
+                <ArrowRight className="w-3.5 h-3.5 ml-1 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </button>
           </div>
 
-          <div className="lg:col-span-5 border border-border rounded-lg p-5 bg-card space-y-5">
-            <div className="space-y-1">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-primary">
-                Configuração da Aplicação
-              </p>
-              <h3 className="font-serif text-xl font-medium text-foreground">
-                {selectedExam ? selectedExam.title : "Selecione uma prova"}
-              </h3>
+          {/* Custom Builder */}
+          <div className="border border-border rounded-lg p-4 bg-card grid lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-7 space-y-3.5">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-primary" />
+                <h2 className="font-serif text-base font-medium text-foreground">
+                  Montar Caderno Personalizado (Questões Inéditas 2009–2026)
+                </h2>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">
+                  Áreas do Conhecimento
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      { id: "LC", label: "Linguagens" },
+                      { id: "CH", label: "Humanas" },
+                      { id: "CN", label: "Natureza" },
+                      { id: "MT", label: "Matemática" },
+                    ] as const
+                  ).map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => toggleArea(a.id)}
+                      className={cn(
+                        "h-8 px-3 rounded-lg border text-xs font-medium transition-colors",
+                        customAreas.includes(a.id)
+                          ? "border-primary bg-primary/15 text-foreground"
+                          : "border-border text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-muted-foreground">
+                      Questões
+                    </span>
+                    <span className="font-mono font-semibold text-foreground">
+                      {customCount} q.
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={90}
+                    step={5}
+                    value={customCount}
+                    onChange={(e) => setCustomCount(Number(e.target.value))}
+                    className="w-full accent-[var(--primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-muted-foreground">
+                      Duração
+                    </span>
+                    <span className="font-mono font-semibold text-foreground">
+                      {customMinutes} min
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={330}
+                    step={10}
+                    value={customMinutes}
+                    onChange={(e) => setCustomMinutes(Number(e.target.value))}
+                    className="w-full accent-[var(--primary)]"
+                  />
+                </div>
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
-                Cor do Caderno Oficial
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {BOOKLET_COLORS_BY_DAY[selectedExam?.day === 2 ? 2 : 1].map(
-                  (colorKey) => {
-                    const cfg = getBookletTheme(
-                      colorKey,
-                      selectedExam?.day === 2 ? 2 : 1,
-                    );
+            <div className="lg:col-span-5 space-y-3 border-t lg:border-t-0 lg:border-l border-border pt-3 lg:pt-0 lg:pl-4">
+              {/* Booklet Color */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">
+                  Cor do Caderno
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {ALL_BOOKLET_COLORS.map((colorKey) => {
+                    const cfg = getBookletTheme(colorKey, 1);
                     const active = bookletColor === colorKey;
                     return (
                       <button
@@ -275,7 +477,7 @@ export function SimuladosHub({
                         type="button"
                         onClick={() => setBookletColor(colorKey)}
                         className={cn(
-                          "py-1.5 px-2 rounded border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors",
+                          "h-8 px-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors",
                           active
                             ? "border-primary bg-primary/15 text-foreground"
                             : "border-border text-muted-foreground hover:text-foreground",
@@ -288,25 +490,24 @@ export function SimuladosHub({
                         {cfg.label}
                       </button>
                     );
-                  },
-                )}
+                  })}
+                </div>
               </div>
-            </div>
 
-            {selectedExam?.day === 1 && (
-              <>
-                <div className="space-y-1.5">
+              {/* Language & Essay */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
                   <label className="text-xs font-medium text-muted-foreground">
-                    Língua Estrangeira (Questões 01–05)
+                    Língua Estrangeira
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1">
                     {(["ingles", "espanhol"] as const).map((lang) => (
                       <button
                         key={lang}
                         type="button"
                         onClick={() => setLanguageChoice(lang)}
                         className={cn(
-                          "py-2 rounded border text-xs font-medium transition-colors",
+                          "h-8 rounded-lg border text-xs font-medium transition-colors",
                           languageChoice === lang
                             ? "border-primary bg-primary/15 text-foreground"
                             : "border-border text-muted-foreground hover:text-foreground",
@@ -318,15 +519,36 @@ export function SimuladosHub({
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <label className="text-xs font-medium text-muted-foreground">
-                    Estratégia da Redação
+                    Proposta de Redação
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIncludeEssay((v) => !v)}
+                    className={cn(
+                      "w-full h-8 rounded-lg border text-xs font-medium transition-colors flex items-center justify-center gap-1.5",
+                      includeEssay
+                        ? "border-primary bg-primary/15 text-foreground"
+                        : "border-border text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <PenTool className="w-3 h-3" />
+                    {includeEssay ? "Com Redação" : "Sem Redação"}
+                  </button>
+                </div>
+              </div>
+
+              {includeEssay && (
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-muted-foreground">
+                    Ordem da Redação
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
                         { id: "inicio", label: "No início" },
-                        { id: "livre", label: "Alternar livre" },
+                        { id: "livre", label: "Livre" },
                         { id: "fim", label: "No final" },
                       ] as const
                     ).map((o) => (
@@ -335,7 +557,7 @@ export function SimuladosHub({
                         type="button"
                         onClick={() => setEssayOrder(o.id)}
                         className={cn(
-                          "py-2 rounded border text-xs font-medium transition-colors",
+                          "h-8 rounded-lg border text-xs font-medium transition-colors",
                           essayOrder === o.id
                             ? "border-primary bg-primary/15 text-foreground"
                             : "border-border text-muted-foreground hover:text-foreground",
@@ -346,120 +568,255 @@ export function SimuladosHub({
                     ))}
                   </div>
                 </div>
-              </>
-            )}
+              )}
 
-            <div className="border-t border-border pt-4 space-y-2 text-xs text-muted-foreground">
-              <div className="flex items-center gap-2">
-                <FileText className="w-3.5 h-3.5 text-primary shrink-0" />
-                Diagramação em 2 colunas + Cartão-Resposta lateral
+              <Button
+                type="button"
+                size="lg"
+                className="w-full"
+                onClick={handleStartCustom}
+                disabled={isBusy}
+              >
+                {startingKey === "custom"
+                  ? "Gerando caderno..."
+                  : "Iniciar Simulado Personalizado"}
+                <ArrowRight className="w-4 h-4" />
+              </Button>
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* TAB 2: CADERNOS OFICIAIS (2009–2026) */}
+        <TabsContent
+          value="oficial"
+          className="flex-1 min-h-0 grid lg:grid-cols-12 gap-4 items-stretch overflow-hidden"
+        >
+          <div className="lg:col-span-8 border border-border rounded-lg p-4 bg-card flex flex-col justify-between gap-3 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <h2 className="font-serif text-base sm:text-lg font-medium text-foreground">
+                Cadernos Oficiais (2009–2026)
+              </h2>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={officialPage === 0}
+                  onClick={() => setOfficialPage((p) => Math.max(0, p - 1))}
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </Button>
+                <span className="font-mono text-xs text-muted-foreground px-1">
+                  {officialPage + 1}/{totalOfficialPages}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={officialPage + 1 >= totalOfficialPages}
+                  onClick={() =>
+                    setOfficialPage((p) => Math.min(totalOfficialPages - 1, p + 1))
+                  }
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </Button>
               </div>
-              <div className="flex items-center gap-2">
-                <Clock className="w-3.5 h-3.5 text-primary shrink-0" />
-                Cronômetro oficial ({selectedExam?.day === 1 ? "5h30" : "5h00"}) com auto-save
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto folio-scroll grid sm:grid-cols-2 gap-2.5 content-start">
+              {visibleYears.map(({ year, items }) => (
+                <div
+                  key={year}
+                  className="border border-border rounded-lg p-3 bg-background/50 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-sm font-bold text-foreground">
+                      ENEM {year}
+                    </span>
+                    <span className="font-mono text-[10px] text-muted-foreground uppercase">
+                      {items[0]?.application_type ?? "regular"}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {items.map((ex) => {
+                      const active = ex.id === selectedExam?.id;
+                      return (
+                        <button
+                          key={ex.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedExamId(ex.id);
+                            setBookletColor(
+                              normalizeBookletThemeKey(
+                                ex.booklet_theme,
+                                ex.day === 2 ? 2 : 1,
+                              ),
+                            );
+                          }}
+                          className={cn(
+                            "flex-1 min-w-[96px] h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-1.5 transition-colors",
+                            active
+                              ? "border-primary bg-primary/15 text-foreground"
+                              : "border-border text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <span>Dia {ex.day}</span>
+                          <span className="font-mono text-[10px] opacity-80">
+                            {ex.total_questions}q
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {items.find((i) => i.day === 1)?.essay_theme && (
+                    <p className="text-[11px] text-muted-foreground line-clamp-1">
+                      Redação: {items.find((i) => i.day === 1)?.essay_theme}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-4 border border-border rounded-lg p-4 bg-card flex flex-col justify-between gap-3 overflow-y-auto folio-scroll">
+            <div className="space-y-3">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-wider text-primary">
+                  Caderno Selecionado
+                </p>
+                <h3 className="font-serif text-lg font-medium text-foreground">
+                  {selectedExam ? selectedExam.title : "Selecione uma prova"}
+                </h3>
+                {selectedExam?.essay_theme && (
+                  <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
+                    Tema: {selectedExam.essay_theme}
+                  </p>
+                )}
               </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">
+                  Cor do Caderno Oficial
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {ALL_BOOKLET_COLORS.map((colorKey) => {
+                    const cfg = getBookletTheme(
+                      colorKey,
+                      selectedExam?.day === 2 ? 2 : 1,
+                    );
+                    const active = bookletColor === colorKey;
+                    return (
+                      <button
+                        key={colorKey}
+                        type="button"
+                        onClick={() => setBookletColor(colorKey)}
+                        className={cn(
+                          "h-8 px-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors",
+                          active
+                            ? "border-primary bg-primary/15 text-foreground"
+                            : "border-border text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                          style={{ backgroundColor: cfg.swatchHex }}
+                        />
+                        {cfg.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {selectedExam?.day === 1 && (
+                <>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Língua Estrangeira (01–05)
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(["ingles", "espanhol"] as const).map((lang) => (
+                        <button
+                          key={lang}
+                          type="button"
+                          onClick={() => setLanguageChoice(lang)}
+                          className={cn(
+                            "h-8 rounded-lg border text-xs font-medium transition-colors",
+                            languageChoice === lang
+                              ? "border-primary bg-primary/15 text-foreground"
+                              : "border-border text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {lang === "ingles" ? "Inglês" : "Espanhol"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Ordem da Redação
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: "inicio", label: "No início" },
+                          { id: "livre", label: "Livre" },
+                          { id: "fim", label: "No final" },
+                        ] as const
+                      ).map((o) => (
+                        <button
+                          key={o.id}
+                          type="button"
+                          onClick={() => setEssayOrder(o.id)}
+                          className={cn(
+                            "h-8 rounded-lg border text-xs font-medium transition-colors",
+                            essayOrder === o.id
+                              ? "border-primary bg-primary/15 text-foreground"
+                              : "border-border text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {o.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             <Button
               type="button"
+              size="lg"
               className="w-full"
-              disabled={!selectedExam || starting || startingDiagnostic}
-              onClick={startOfficial}
+              disabled={!selectedExam || isBusy}
+              onClick={handleStartOfficial}
             >
-              {starting ? "Preparando caderno..." : "Iniciar Simulado Oficial"}
-              <ArrowRight className="w-4 h-4 ml-1.5" />
+              {startingKey === "official"
+                ? "Preparando caderno..."
+                : "Iniciar Simulado Oficial"}
+              <ArrowRight className="w-4 h-4" />
             </Button>
           </div>
         </TabsContent>
 
-        <TabsContent value="personalizado">
-          <div className="max-w-2xl border border-border rounded-lg p-6 bg-card space-y-5">
-            <div className="flex items-center gap-2">
-              <SlidersHorizontal className="w-4 h-4 text-primary" />
-              <h2 className="font-serif text-xl font-medium text-foreground">
-                Montar Simulado Personalizado
-              </h2>
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground">Áreas</label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {(
-                  [
-                    { id: "LC", label: "Linguagens" },
-                    { id: "CH", label: "Humanas" },
-                    { id: "CN", label: "Natureza" },
-                    { id: "MT", label: "Matemática" },
-                  ] as const
-                ).map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => toggleArea(a.id)}
-                    className={cn(
-                      "py-2 px-3 rounded border text-xs font-medium transition-colors",
-                      customAreas.includes(a.id)
-                        ? "border-primary bg-primary/15 text-foreground"
-                        : "border-border text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {a.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
-                  Quantidade de questões ({customCount})
-                </label>
-                <input
-                  type="range"
-                  min={10}
-                  max={90}
-                  step={5}
-                  value={customCount}
-                  onChange={(e) => setCustomCount(Number(e.target.value))}
-                  className="w-full accent-[var(--primary)]"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
-                  Tempo máximo ({customMinutes} min)
-                </label>
-                <input
-                  type="range"
-                  min={20}
-                  max={330}
-                  step={10}
-                  value={customMinutes}
-                  onChange={(e) => setCustomMinutes(Number(e.target.value))}
-                  className="w-full accent-[var(--primary)]"
-                />
-              </div>
-            </div>
-
-            <Button type="button" onClick={startCustom} disabled={starting || startingDiagnostic}>
-              {starting ? "Gerando caderno..." : "Iniciar Simulado Personalizado"}
-            </Button>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="historico" className="space-y-3">
+        {/* TAB 3: HISTÓRICO */}
+        <TabsContent
+          value="historico"
+          className="flex-1 min-h-0 overflow-y-auto folio-scroll space-y-2 pr-1"
+        >
           {history.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8">
+            <div className="border border-dashed border-border rounded-lg p-8 text-center text-sm text-muted-foreground">
               Nenhum simulado realizado ainda.
-            </p>
+            </div>
           ) : (
             history.map((s) => (
               <div
                 key={s.id}
-                className="border border-border rounded-lg p-4 bg-card flex flex-wrap items-center justify-between gap-4"
+                className="border border-border rounded-lg p-3.5 bg-card flex flex-wrap items-center justify-between gap-3"
               >
-                <div className="space-y-0.5">
-                  <div className="font-medium text-sm text-foreground">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-medium text-sm text-foreground truncate">
                     {getModeLabel(s)}
                   </div>
                   <div className="font-mono text-xs text-muted-foreground">
@@ -467,7 +824,7 @@ export function SimuladosHub({
                     {s.status === "completed" ? "Finalizado" : "Em andamento"}
                   </div>
                 </div>
-                <div className="flex items-center gap-4">
+                <div className="flex items-center gap-3 shrink-0">
                   {s.status === "completed" && (
                     <div className="text-right font-mono text-xs">
                       <div className="text-foreground">Acertos: {s.raw_score ?? 0}</div>
@@ -482,7 +839,7 @@ export function SimuladosHub({
                     href={`/simulados/${s.id}`}
                     className={buttonVariants({ size: "sm", variant: "outline" })}
                   >
-                    {s.status === "completed" ? "Ver resultado" : "Retomar"}
+                    {s.status === "completed" ? "Ver Resultado" : "Retomar"}
                   </Link>
                 </div>
               </div>

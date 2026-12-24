@@ -66,7 +66,16 @@ export default async function SimuladoDetailPage({
   const fallbackTitle =
     sim.mode === "diagnostico"
       ? "Mini-Simulado Diagnóstico (16 questões)"
-      : "Simulado Personalizado";
+      : stateJson.customEssayTheme
+        ? "Simulado Personalizado + Redação"
+        : "Simulado Personalizado";
+
+  const resolvedEssayTheme =
+    ex?.essay_theme ?? stateJson.customEssayTheme ?? null;
+  const resolvedEssaySupportingTexts =
+    (ex?.essay_supporting_texts_json as EssaySupportingText[] | null) ??
+    (stateJson.customEssaySupportingTexts as EssaySupportingText[] | null) ??
+    null;
 
   return (
     <ExamBooklet
@@ -81,12 +90,10 @@ export default async function SimuladoDetailPage({
         exam_title: ex?.title ?? fallbackTitle,
         year: ex?.year ?? null,
         day: ex?.day ?? null,
-        booklet_theme: ex?.booklet_theme ?? null,
+        booklet_theme: ex?.booklet_theme ?? stateJson.bookletTheme ?? null,
         cover_phrase: ex?.cover_phrase ?? null,
-        essay_theme: ex?.essay_theme ?? null,
-        essay_supporting_texts_json:
-          (ex?.essay_supporting_texts_json as EssaySupportingText[] | null) ??
-          null,
+        essay_theme: resolvedEssayTheme,
+        essay_supporting_texts_json: resolvedEssaySupportingTexts,
         state_json: stateJson,
       }}
       questions={orderedQuestions}

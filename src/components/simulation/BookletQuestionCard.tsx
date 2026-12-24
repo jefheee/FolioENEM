@@ -61,6 +61,24 @@ interface ParsedSegment {
   text: string;
 }
 
+function isCitationLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  if (/Disponível em:/i.test(trimmed) || /Acesso em:/i.test(trimmed)) return true;
+  if (/^[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}[,;.]/.test(trimmed)) return true;
+  // Short all-caps reference lines (at least 12 chars, mostly uppercase)
+  if (
+    trimmed.length >= 12 &&
+    trimmed.length <= 180 &&
+    trimmed === trimmed.toUpperCase() &&
+    /[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{4,}/.test(trimmed) &&
+    !/^TEXTO\s+\d+$/i.test(trimmed)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function parseContextSegments(content: string): ParsedSegment[] {
   const blocks = content.split(/\n{2,}/);
   const segments: ParsedSegment[] = [];
@@ -76,9 +94,7 @@ function parseContextSegments(content: string): ParsedSegment[] {
 
     const lines = trimmed.split("\n");
     const lastLine = lines[lines.length - 1]?.trim() ?? "";
-    const isAbnt =
-      /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,},/.test(lastLine) ||
-      /Disponível em:\s*https?:\/\//i.test(lastLine);
+    const isAbnt = isCitationLine(lastLine);
 
     if (isAbnt && lines.length === 1) {
       segments.push({ type: "citation", text: trimmed });
@@ -98,7 +114,6 @@ interface BookletQuestionCardProps {
   question: BookletQuestion;
   theme: BookletThemeConfig;
   isPaper: boolean;
-  fontSize: "sm" | "md" | "lg";
   selectedOption?: string;
   crossedOptions: string[];
   isFlagged: boolean;
@@ -114,7 +129,6 @@ export function BookletQuestionCard({
   question,
   theme,
   isPaper,
-  fontSize,
   selectedOption,
   crossedOptions,
   isFlagged,
@@ -152,27 +166,23 @@ export function BookletQuestionCard({
   };
 
   return (
-    <article
-      className={cn(
-        "space-y-3 pb-5 border-b border-border/50 last:border-b-0 last:pb-0",
-        fontSize === "sm" && "text-[13px] leading-relaxed",
-        fontSize === "md" && "text-[14px] leading-relaxed",
-        fontSize === "lg" && "text-[15.5px] leading-relaxed",
-      )}
-    >
+    <article className="booklet-official-font space-y-2 pb-3 border-b border-border/50 last:border-b-0 last:pb-0">
       {/* Question Header: QUESTÃO XX + thin colored underline + Flag */}
       <div
         className={cn(
-          "flex items-center justify-between gap-2 pb-1 border-b-2",
+          "flex items-center justify-between gap-2 pb-0.5 border-b-2",
           palette.questionUnderline,
         )}
       >
-        <div className="flex items-center gap-2">
-          <h3 className="font-sans text-xs sm:text-sm font-extrabold tracking-wide uppercase">
+        <div className="flex items-center gap-1.5">
+          <h3
+            className="font-extrabold tracking-wide uppercase"
+            style={{ fontSize: "calc(11px * var(--booklet-font-scale, 1))" }}
+          >
             QUESTÃO {String(question.number).padStart(2, "0")}
           </h3>
           {question.shared_passage_id && (
-            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+            <span className="font-mono text-[9px] px-1 py-0.5 rounded bg-muted text-muted-foreground">
               Texto-base
             </span>
           )}
@@ -183,7 +193,7 @@ export function BookletQuestionCard({
           onClick={() => onToggleFlag(question.id)}
           title={isFlagged ? "Remover marcação TRI" : "Marcar para revisar (TRI)"}
           className={cn(
-            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-mono transition-colors",
+            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
             isFlagged
               ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
               : "text-muted-foreground hover:text-foreground",
@@ -191,7 +201,7 @@ export function BookletQuestionCard({
         >
           <Flag
             className={cn(
-              "w-3 h-3",
+              "w-2.5 h-2.5",
               isFlagged &&
                 "fill-amber-600 text-amber-600 dark:fill-amber-400 dark:text-amber-400",
             )}
@@ -206,8 +216,12 @@ export function BookletQuestionCard({
         key={`${question.id}-${highlightKey}`}
         onMouseUp={handleProseSelection}
         onTouchEnd={handleProseSelection}
+        style={{
+          fontSize: "calc(11.5px * var(--booklet-font-scale, 1))",
+          lineHeight: 1.42,
+        }}
         className={cn(
-          "exam-reading-prose space-y-2.5 min-w-0",
+          "exam-reading-prose space-y-1.5 min-w-0",
           highlighterOn && "selection:bg-amber-300 selection:text-black cursor-text",
         )}
       >
@@ -216,7 +230,8 @@ export function BookletQuestionCard({
             return (
               <div
                 key={i}
-                className="font-sans text-[11px] font-extrabold uppercase tracking-wider pt-1"
+                className="font-extrabold uppercase tracking-wider pt-0.5"
+                style={{ fontSize: "calc(10px * var(--booklet-font-scale, 1))" }}
               >
                 {seg.text}
               </div>
@@ -226,7 +241,8 @@ export function BookletQuestionCard({
             return (
               <p
                 key={i}
-                className="text-right text-[11px] leading-snug text-muted-foreground"
+                className="text-right leading-snug opacity-70"
+                style={{ fontSize: "calc(9.5px * var(--booklet-font-scale, 1))" }}
               >
                 {seg.text}
               </p>
@@ -251,7 +267,7 @@ export function BookletQuestionCard({
       </div>
 
       {/* Alternatives with dark/black filled circles and bold white letters */}
-      <div className="space-y-1.5 pt-1">
+      <div className="space-y-1 pt-0.5">
         {question.alternatives_json?.map((alt) => {
           const isSelected = selectedOption === alt.letter;
           const isCrossed = crossedOptions.includes(alt.letter);
@@ -264,7 +280,7 @@ export function BookletQuestionCard({
                 onToggleCross(question.id, alt.letter);
               }}
               className={cn(
-                "group flex items-start gap-2 rounded px-2 py-1.5 transition-colors",
+                "group flex items-start gap-1.5 rounded px-1.5 py-1 transition-colors",
                 isSelected
                   ? isPaper
                     ? "bg-amber-500/15 ring-1 ring-amber-700/40"
@@ -276,11 +292,11 @@ export function BookletQuestionCard({
               <button
                 type="button"
                 onClick={() => onSelectOption(question.id, alt.letter)}
-                className="flex-1 flex items-start gap-2.5 text-left min-w-0"
+                className="flex-1 flex items-start gap-2 text-left min-w-0"
               >
                 <span
                   className={cn(
-                    "font-sans text-[11px] font-bold w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 transition-transform",
+                    "text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 transition-transform",
                     isSelected
                       ? "bg-primary text-primary-foreground ring-2 ring-primary/40 scale-105"
                       : isPaper
@@ -291,10 +307,11 @@ export function BookletQuestionCard({
                   {alt.letter}
                 </span>
                 <div
-                  className={cn(
-                    "flex-1 min-w-0 text-[13px] leading-snug",
-                    isCrossed && "line-through",
-                  )}
+                  style={{
+                    fontSize: "calc(11px * var(--booklet-font-scale, 1))",
+                    lineHeight: 1.36,
+                  }}
+                  className={cn("flex-1 min-w-0", isCrossed && "line-through")}
                 >
                   {alt.text && <MarkdownMath content={alt.text} />}
                   {alt.file && (
@@ -313,7 +330,7 @@ export function BookletQuestionCard({
                     : `Riscar alternativa ${alt.letter}`
                 }
                 className={cn(
-                  "shrink-0 rounded p-1 text-xs transition-opacity",
+                  "shrink-0 rounded p-0.5 text-xs transition-opacity",
                   isCrossed
                     ? "text-primary opacity-100"
                     : "text-muted-foreground opacity-50 sm:opacity-0 sm:group-hover:opacity-100 hover:text-foreground",

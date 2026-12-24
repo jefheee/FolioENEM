@@ -1,12 +1,21 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
-import { BookMarked, Check, Plus, Repeat } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { motion } from "framer-motion";
+import {
+  BookMarked,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Plus,
+  Repeat,
+  RotateCw,
+} from "lucide-react";
 import { addFlashcardToQueue, rateReviewItem } from "@/app/actions/review";
+import { useWorkspace } from "@/lib/store/workspace-store";
 import { MarkdownMath } from "@/components/shared/MarkdownMath";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export interface ReviewItem {
@@ -69,6 +78,39 @@ const REASON_LABELS: Record<string, string> = {
   tempo: "Tempo",
 };
 
+const RATING_BUTTONS = [
+  {
+    id: "again" as const,
+    key: "1",
+    label: "Errei",
+    sub: "1 dia",
+    tone: "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20",
+  },
+  {
+    id: "hard" as const,
+    key: "2",
+    label: "Difícil",
+    sub: "curto",
+    tone: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20",
+  },
+  {
+    id: "good" as const,
+    key: "3",
+    label: "Bom",
+    sub: "normal",
+    tone: "border-primary/40 bg-primary/10 text-primary hover:bg-primary/20",
+  },
+  {
+    id: "easy" as const,
+    key: "4",
+    label: "Fácil",
+    sub: "longo",
+    tone: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20",
+  },
+];
+
+type ReviewView = "fila" | "erros" | "decks";
+
 export function ReviewWorkspace({
   dueItems: initialDue,
   errorEntries,
@@ -78,268 +120,525 @@ export function ReviewWorkspace({
   errorEntries: ErrorEntry[];
   sampleFlashcards: GlobalFlashcard[];
 }) {
+  const { navigate, removeReviewItemLocal } = useWorkspace();
+
+  const [view, setView] = useState<ReviewView>("fila");
   const [queue, setQueue] = useState<ReviewItem[]>(initialDue);
+  const [totalSessionCount] = useState<number>(initialDue.length);
+  const [reviewedCount, setReviewedCount] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [ratingLoading, setRatingLoading] = useState(false);
+
+  // Error notebook filter
   const [reasonFilter, setReasonFilter] = useState("");
+
+  // Decks by discipline (paginated, no infinite list)
+  const groupedDecks = useMemo(() => {
+    const map = new Map<string, GlobalFlashcard[]>();
+    for (const card of sampleFlashcards) {
+      const disc = card.discipline || "Geral";
+      const list = map.get(disc) ?? [];
+      list.push(card);
+      map.set(disc, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [sampleFlashcards]);
+
+  const [selectedDeck, setSelectedDeck] = useState<string>(
+    groupedDecks[0]?.[0] ?? "",
+  );
+  const [deckPage, setDeckPage] = useState(0);
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set());
 
   const current = queue[0] ?? null;
 
-  const handleRate = async (rating: "again" | "hard" | "good" | "easy") => {
-    if (!current) return;
-    setRatingLoading(true);
-    try {
-      await rateReviewItem({ reviewId: current.id, rating });
-      setQueue((prev) => prev.slice(1));
-      setRevealed(false);
-    } finally {
-      setRatingLoading(false);
-    }
-  };
-
-  const filteredErrors = errorEntries.filter((e) =>
-    reasonFilter ? e.error_reason === reasonFilter : true,
+  const handleRate = useCallback(
+    async (rating: "again" | "hard" | "good" | "easy") => {
+      if (!current || ratingLoading) return;
+      setRatingLoading(true);
+      try {
+        await rateReviewItem({ reviewId: current.id, rating });
+        removeReviewItemLocal(current.id);
+        setQueue((prev) => prev.slice(1));
+        setReviewedCount((c) => c + 1);
+        setRevealed(false);
+      } finally {
+        setRatingLoading(false);
+      }
+    },
+    [current, ratingLoading, removeReviewItemLocal],
   );
 
+  // Keyboard shortcuts for Fila do Dia: Space to flip, 1-4 to rate
+  useEffect(() => {
+    if (view !== "fila" || !current) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        setRevealed((r) => !r);
+        return;
+      }
+      if (!revealed) return;
+      if (e.key === "1") {
+        e.preventDefault();
+        void handleRate("again");
+      } else if (e.key === "2") {
+        e.preventDefault();
+        void handleRate("hard");
+      } else if (e.key === "3") {
+        e.preventDefault();
+        void handleRate("good");
+      } else if (e.key === "4") {
+        e.preventDefault();
+        void handleRate("easy");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [view, current, revealed, handleRate]);
+
+  const filteredErrors = useMemo(
+    () =>
+      errorEntries.filter((e) =>
+        reasonFilter ? e.error_reason === reasonFilter : true,
+      ),
+    [errorEntries, reasonFilter],
+  );
+
+  const activeDeckCards = useMemo(() => {
+    const found = groupedDecks.find(([d]) => d === selectedDeck);
+    return found?.[1] ?? [];
+  }, [groupedDecks, selectedDeck]);
+
+  const DECK_PAGE_SIZE = 6;
+  const deckTotalPages = Math.max(1, Math.ceil(activeDeckCards.length / DECK_PAGE_SIZE));
+  const safeDeckPage = Math.min(deckPage, deckTotalPages - 1);
+  const pagedDeckCards = activeDeckCards.slice(
+    safeDeckPage * DECK_PAGE_SIZE,
+    safeDeckPage * DECK_PAGE_SIZE + DECK_PAGE_SIZE,
+  );
+
+  const progressPct =
+    totalSessionCount > 0
+      ? Math.min(100, Math.round((reviewedCount / totalSessionCount) * 100))
+      : 100;
+
   return (
-    <Tabs defaultValue="fila" className="space-y-6">
-      <TabsList className="flex-wrap h-auto">
-        <TabsTrigger value="fila">
-          Fila de Revisão ({queue.length})
-        </TabsTrigger>
-        <TabsTrigger value="erros">
-          Caderno de Erros ({errorEntries.length})
-        </TabsTrigger>
-        <TabsTrigger value="decks">
-          Explorar Flashcards
-        </TabsTrigger>
-      </TabsList>
-
-      <TabsContent value="fila" className="space-y-4">
-        {!current ? (
-          <div className="border border-border rounded-lg p-10 bg-card text-center space-y-3">
-            <Repeat className="w-6 h-6 text-primary mx-auto" />
-            <h2 className="font-serif text-xl font-medium text-foreground">
-              Nenhum item pendente para hoje
-            </h2>
-            <p className="text-sm text-muted-foreground max-w-md mx-auto">
-              Questões erradas, marcadas como dúvida ou flashcards adicionados
-              aparecerão aqui automaticamente no intervalo ideal.
-            </p>
-            <Link href="/estudar" className={buttonVariants({ size: "sm" })}>
-              Estudar novas questões
-            </Link>
-          </div>
-        ) : (
-          <div className="max-w-3xl border border-border rounded-lg p-6 bg-card space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-xs font-mono text-muted-foreground">
-              <span>
-                {current.flashcard
-                  ? `Flashcard · ${current.flashcard.discipline} · ${current.flashcard.topic}`
-                  : `Questão ${current.question?.number} · ${current.question?.discipline} · ${current.question?.topic}`}
-              </span>
-              <div className="flex items-center gap-2">
-                {current.error_reason && (
-                  <span className="px-2 py-0.5 rounded bg-secondary text-secondary-foreground border border-border">
-                    {REASON_LABELS[current.error_reason] ?? current.error_reason}
-                  </span>
-                )}
-                <span>Repetições: {current.repetitions}</span>
-              </div>
-            </div>
-
-            {current.flashcard ? (
-              <div className="space-y-4 exam-reading-prose">
-                <MarkdownMath content={current.flashcard.front_md} />
-                {revealed && (
-                  <div className="border-t border-border pt-4">
-                    <p className="font-mono text-[10px] uppercase tracking-wider text-primary mb-2">
-                      Resposta
-                    </p>
-                    <MarkdownMath content={current.flashcard.back_md} />
-                  </div>
-                )}
-              </div>
-            ) : current.question ? (
-              <div className="space-y-4 exam-reading-prose">
-                <MarkdownMath content={current.question.context_md} />
-                <div className="font-medium text-foreground">
-                  <MarkdownMath content={current.question.statement_md} />
-                </div>
-                {revealed && (
-                  <div className="border-t border-border pt-4 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono text-sm font-semibold text-primary">
-                        Gabarito oficial: {current.question.correct_option ?? "-"}
-                      </span>
-                      <Link
-                        href={`/estudar?area=${encodeURIComponent(current.question.area)}&topic=${encodeURIComponent(current.question.topic)}`}
-                        className="text-xs text-muted-foreground hover:text-foreground underline"
-                      >
-                        Abrir assunto no Estudo Livre
-                      </Link>
-                    </div>
-
-                    {current.feynman_note && (
-                      <div className="rounded-md border border-primary/35 bg-primary/10 p-4 space-y-1.5">
-                        <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-primary font-semibold">
-                          <BookMarked className="w-3.5 h-3.5" />
-                          Sua Nota Feynman salva nesta questão
-                        </div>
-                        <p className="text-sm text-foreground leading-relaxed whitespace-pre-line">
-                          {current.feynman_note}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            <div className="border-t border-border pt-4">
-              {!revealed ? (
-                <Button type="button" onClick={() => setRevealed(true)} className="w-full">
-                  Mostrar resposta
-                </Button>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(
-                    [
-                      { id: "again", label: "Errei", sub: "1 dia" },
-                      { id: "hard", label: "Difícil", sub: "curto" },
-                      { id: "good", label: "Bom", sub: "normal" },
-                      { id: "easy", label: "Fácil", sub: "longo" },
-                    ] as const
-                  ).map((btn) => (
-                    <Button
-                      key={btn.id}
-                      type="button"
-                      variant={btn.id === "again" ? "destructive" : "outline"}
-                      disabled={ratingLoading}
-                      onClick={() => handleRate(btn.id)}
-                      className="flex flex-col h-auto py-2"
-                    >
-                      <span className="text-xs font-medium">{btn.label}</span>
-                      <span className="text-[10px] opacity-80">{btn.sub}</span>
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </TabsContent>
-
-      <TabsContent value="erros" className="space-y-4">
-        <div className="flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            onClick={() => setReasonFilter("")}
-            className={cn(
-              "px-3 py-1 rounded text-xs border transition-colors",
-              reasonFilter === ""
-                ? "border-primary bg-primary/15 text-foreground font-medium"
-                : "border-border text-muted-foreground hover:text-foreground",
-            )}
-          >
-            Todos
-          </button>
-          {Object.entries(REASON_LABELS).map(([k, label]) => (
+    <div className="h-full flex flex-col gap-4 p-4 sm:p-6 max-w-6xl mx-auto overflow-hidden">
+      {/* Top View Switcher */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 rounded-xl bg-muted/70 p-1">
+          {(
+            [
+              { id: "fila", label: `Fila do Dia (${queue.length})` },
+              { id: "erros", label: `Caderno de Erros (${errorEntries.length})` },
+              { id: "decks", label: "Decks por Disciplina" },
+            ] as const
+          ).map((tab) => (
             <button
-              key={k}
+              key={tab.id}
               type="button"
-              onClick={() => setReasonFilter(k)}
+              onClick={() => setView(tab.id)}
               className={cn(
-                "px-3 py-1 rounded text-xs border transition-colors",
-                reasonFilter === k
-                  ? "border-primary bg-primary/15 text-foreground font-medium"
-                  : "border-border text-muted-foreground hover:text-foreground",
+                "h-8 px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer",
+                view === tab.id
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {label}
+              {tab.label}
             </button>
           ))}
         </div>
 
-        <div className="space-y-3">
-          {filteredErrors.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-6">
-              Nenhum erro ou chute registrado neste filtro.
-            </p>
-          ) : (
-            filteredErrors.map((e) => (
+        {view === "fila" && totalSessionCount > 0 && (
+          <div className="flex items-center gap-3 min-w-[200px]">
+            <div className="flex-1 h-2 rounded-full bg-muted overflow-hidden">
               <div
-                key={e.id}
-                className="border border-border rounded-lg p-4 bg-card space-y-2"
+                className="h-full bg-primary transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <span className="font-mono text-xs text-muted-foreground shrink-0">
+              {reviewedCount}/{totalSessionCount}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* View 1: Fila do Dia */}
+      {view === "fila" && (
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center overflow-hidden">
+          {!current ? (
+            <div className="w-full max-w-lg rounded-xl border border-border bg-card p-10 text-center space-y-4">
+              <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
+                <Repeat className="w-5 h-5" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="font-heading text-xl font-semibold text-foreground">
+                  {reviewedCount > 0
+                    ? "Fila de hoje concluída!"
+                    : "Nenhum item pendente para hoje"}
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  Questões erradas, dúvidas e flashcards criados aparecem aqui no
+                  intervalo ideal de retenção.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="md"
+                onClick={() => navigate("practice", "questions")}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-                  <span className="text-muted-foreground">
-                    {e.question?.area} · {e.question?.discipline} · {e.question?.topic}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {e.error_reason && (
-                      <span className="px-2 py-0.5 rounded bg-secondary text-secondary-foreground border border-border">
-                        {REASON_LABELS[e.error_reason] ?? e.error_reason}
+                Praticar novas questões
+              </Button>
+            </div>
+          ) : (
+            <div className="w-full max-w-3xl h-full flex flex-col gap-4 min-h-0">
+              {/* 3D Flip Card */}
+              <div
+                className="flex-1 min-h-0 relative cursor-pointer"
+                style={{ perspective: "1200px" }}
+                onClick={() => setRevealed((r) => !r)}
+              >
+                <motion.div
+                  className="w-full h-full relative"
+                  animate={{ rotateY: revealed ? 180 : 0 }}
+                  transition={{ duration: 0.4, type: "spring", stiffness: 220, damping: 24 }}
+                  style={{ transformStyle: "preserve-3d" }}
+                >
+                  {/* Front face */}
+                  <div
+                    className="absolute inset-0 rounded-xl border border-border bg-card p-6 flex flex-col overflow-hidden"
+                    style={{ backfaceVisibility: "hidden" }}
+                  >
+                    <div className="shrink-0 flex items-center justify-between gap-2 pb-3 border-b border-border/70 text-xs font-mono text-muted-foreground">
+                      <span>
+                        {current.flashcard
+                          ? `Flashcard · ${current.flashcard.discipline} · ${current.flashcard.topic}`
+                          : `Questão ${current.question?.number} · ${current.question?.discipline} · ${current.question?.topic}`}
                       </span>
-                    )}
-                    <span className="text-destructive font-medium">
-                      Marcou {e.selected_option} · Gabarito {e.question?.correct_option ?? "-"}
-                    </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-primary">
+                        <RotateCw className="w-3 h-3" />
+                        Espaço para virar
+                      </span>
+                    </div>
+
+                    <div className="flex-1 min-h-0 overflow-y-auto folio-scroll py-4 space-y-4">
+                      {current.flashcard ? (
+                        <div className="text-base leading-relaxed">
+                          <MarkdownMath content={current.flashcard.front_md} />
+                        </div>
+                      ) : current.question ? (
+                        <>
+                          {current.question.context_md && (
+                            <div className="text-sm text-foreground/90 leading-relaxed">
+                              <MarkdownMath content={current.question.context_md} />
+                            </div>
+                          )}
+                          <div className="text-base font-medium text-foreground">
+                            <MarkdownMath content={current.question.statement_md} />
+                          </div>
+                        </>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-                {e.question?.statement_md && (
-                  <p className="text-sm text-foreground line-clamp-2">{e.question.statement_md}</p>
-                )}
-                {e.feynman_note && (
-                  <div className="text-xs text-foreground/90 bg-secondary/60 border-l-2 border-primary px-3 py-2 rounded-r">
-                    <strong className="text-primary font-mono uppercase text-[10px] tracking-wider block mb-0.5">
-                      Nota Feynman
-                    </strong>
-                    <span className="whitespace-pre-line">{e.feynman_note}</span>
+
+                  {/* Back face */}
+                  <div
+                    className="absolute inset-0 rounded-xl border border-primary/40 bg-card p-6 flex flex-col overflow-hidden"
+                    style={{
+                      backfaceVisibility: "hidden",
+                      transform: "rotateY(180deg)",
+                    }}
+                  >
+                    <div className="shrink-0 flex items-center justify-between gap-2 pb-3 border-b border-border/70 text-xs font-mono">
+                      <span className="text-primary font-semibold uppercase tracking-wider">
+                        Resposta
+                      </span>
+                      <span className="text-muted-foreground">
+                        Repetições: {current.repetitions}
+                      </span>
+                    </div>
+
+                    <div className="flex-1 min-h-0 overflow-y-auto folio-scroll py-4 space-y-4">
+                      {current.flashcard ? (
+                        <div className="text-base leading-relaxed">
+                          <MarkdownMath content={current.flashcard.back_md} />
+                        </div>
+                      ) : current.question ? (
+                        <div className="space-y-4">
+                          <div className="rounded-xl border border-primary/30 bg-primary/10 px-4 py-3 flex items-center justify-between">
+                            <span className="text-sm font-medium text-foreground">
+                              Gabarito oficial
+                            </span>
+                            <span className="font-mono text-lg font-bold text-primary">
+                              {current.question.correct_option ?? "-"}
+                            </span>
+                          </div>
+
+                          {current.feynman_note && (
+                            <div className="rounded-xl border border-border bg-secondary/40 p-4 space-y-1.5">
+                              <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-primary font-semibold">
+                                <BookMarked className="w-3.5 h-3.5" />
+                                Sua Nota Feynman
+                              </div>
+                              <p className="text-sm text-foreground leading-relaxed whitespace-pre-line">
+                                {current.feynman_note}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                </motion.div>
+              </div>
+
+              {/* Action Controls */}
+              <div className="shrink-0">
+                {!revealed ? (
+                  <Button
+                    type="button"
+                    size="lg"
+                    onClick={() => setRevealed(true)}
+                    className="w-full"
+                  >
+                    Mostrar resposta (Espaço)
+                  </Button>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {RATING_BUTTONS.map((btn) => (
+                      <button
+                        key={btn.id}
+                        type="button"
+                        disabled={ratingLoading}
+                        onClick={() => void handleRate(btn.id)}
+                        className={cn(
+                          "h-14 rounded-xl border px-3 flex flex-col items-center justify-center transition-colors cursor-pointer disabled:opacity-50",
+                          btn.tone,
+                        )}
+                      >
+                        <span className="text-sm font-semibold">
+                          {btn.key} · {btn.label}
+                        </span>
+                        <span className="font-mono text-[10px] opacity-80">
+                          {btn.sub}
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
-            ))
+            </div>
           )}
         </div>
-      </TabsContent>
+      )}
 
-      <TabsContent value="decks" className="space-y-4">
-        <p className="text-xs text-muted-foreground">
-          Adicione flashcards do acervo global à sua fila pessoal de repetição espaçada.
-        </p>
-        <div className="grid md:grid-cols-2 gap-3">
-          {sampleFlashcards.map((fc) => {
-            const added = addedIds.has(fc.id);
-            return (
-              <div
-                key={fc.id}
-                className="border border-border rounded-lg p-4 bg-card flex items-start justify-between gap-3"
+      {/* View 2: Caderno de Erros */}
+      {view === "erros" && (
+        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+          <div className="shrink-0 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setReasonFilter("")}
+              className={cn(
+                "h-8 px-3 rounded-lg text-xs border transition-colors cursor-pointer",
+                reasonFilter === ""
+                  ? "border-primary bg-primary/15 text-foreground font-medium"
+                  : "border-border text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Todos
+            </button>
+            {Object.entries(REASON_LABELS).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setReasonFilter(k)}
+                className={cn(
+                  "h-8 px-3 rounded-lg text-xs border transition-colors cursor-pointer",
+                  reasonFilter === k
+                    ? "border-primary bg-primary/15 text-foreground font-medium"
+                    : "border-border text-muted-foreground hover:text-foreground",
+                )}
               >
-                <div className="space-y-1 min-w-0">
-                  <span className="font-mono text-[10px] uppercase text-muted-foreground">
-                    {fc.area} · {fc.discipline} · {fc.topic}
-                  </span>
-                  <p className="text-sm text-foreground line-clamp-3">{fc.front_md}</p>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={added ? "secondary" : "outline"}
-                  disabled={added}
-                  onClick={async () => {
-                    await addFlashcardToQueue(fc.id);
-                    setAddedIds((prev) => new Set(prev).add(fc.id));
-                  }}
-                >
-                  {added ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                </Button>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto folio-scroll pr-1 space-y-2.5">
+            {filteredErrors.length === 0 ? (
+              <div className="rounded-xl border border-border bg-card p-10 text-center text-sm text-muted-foreground">
+                Nenhum erro registrado com este filtro.
               </div>
-            );
-          })}
+            ) : (
+              filteredErrors.map((err) => (
+                <div
+                  key={err.id}
+                  className="rounded-xl border border-border bg-card p-4 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                    <span className="text-foreground font-semibold">
+                      Q{err.question?.number ?? "-"} · {err.question?.discipline} ·{" "}
+                      {err.question?.topic}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {err.error_reason && (
+                        <span className="px-2 py-0.5 rounded bg-secondary text-secondary-foreground">
+                          {REASON_LABELS[err.error_reason] ?? err.error_reason}
+                        </span>
+                      )}
+                      <span className="text-destructive">
+                        Marcou {err.selected_option} · Gabarito{" "}
+                        {err.question?.correct_option ?? "-"}
+                      </span>
+                    </div>
+                  </div>
+                  {err.question?.statement_md && (
+                    <div className="text-xs text-muted-foreground line-clamp-2">
+                      <MarkdownMath
+                        content={err.question.statement_md}
+                        className="prose-p:my-0"
+                      />
+                    </div>
+                  )}
+                  {err.feynman_note && (
+                    <p className="text-xs text-foreground bg-secondary/50 rounded-lg px-3 py-2">
+                      {err.feynman_note}
+                    </p>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
         </div>
-      </TabsContent>
-    </Tabs>
+      )}
+
+      {/* View 3: Decks por Disciplina */}
+      {view === "decks" && (
+        <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-hidden">
+          {groupedDecks.length === 0 ? (
+            <div className="rounded-xl border border-border bg-card p-10 text-center text-sm text-muted-foreground">
+              Nenhum flashcard disponível no momento.
+            </div>
+          ) : (
+            <>
+              <div className="shrink-0 flex flex-wrap gap-1.5">
+                {groupedDecks.map(([disc, cards]) => (
+                  <button
+                    key={disc}
+                    type="button"
+                    onClick={() => {
+                      setSelectedDeck(disc);
+                      setDeckPage(0);
+                    }}
+                    className={cn(
+                      "h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer",
+                      selectedDeck === disc
+                        ? "border-primary bg-primary/15 text-primary"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>{disc}</span>
+                    <span className="font-mono text-[10px] opacity-75">
+                      {cards.length}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 auto-rows-fr overflow-hidden">
+                {pagedDeckCards.map((card) => {
+                  const isAdded = addedIds.has(card.id);
+                  return (
+                    <div
+                      key={card.id}
+                      className="rounded-xl border border-border bg-card p-4 flex flex-col justify-between gap-3 overflow-hidden"
+                    >
+                      <div className="space-y-2 min-h-0 overflow-hidden">
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                          {card.topic}
+                        </span>
+                        <div className="text-sm text-foreground line-clamp-4">
+                          <MarkdownMath
+                            content={card.front_md}
+                            className="prose-p:my-0"
+                          />
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={isAdded ? "secondary" : "outline"}
+                        disabled={isAdded}
+                        onClick={async () => {
+                          await addFlashcardToQueue(card.id);
+                          setAddedIds((prev) => new Set(prev).add(card.id));
+                        }}
+                        className="w-full shrink-0"
+                      >
+                        {isAdded ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            Na fila de revisão
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-3.5 h-3.5" />
+                            Adicionar à fila
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="shrink-0 flex items-center justify-between pt-1">
+                <span className="font-mono text-xs text-muted-foreground">
+                  {activeDeckCards.length} cards em {selectedDeck} · Página{" "}
+                  {safeDeckPage + 1} de {deckTotalPages}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="outline"
+                    disabled={safeDeckPage === 0}
+                    onClick={() => setDeckPage((p) => Math.max(0, p - 1))}
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="outline"
+                    disabled={safeDeckPage >= deckTotalPages - 1}
+                    onClick={() =>
+                      setDeckPage((p) => Math.min(deckTotalPages - 1, p + 1))
+                    }
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

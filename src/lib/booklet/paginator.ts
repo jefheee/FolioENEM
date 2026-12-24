@@ -98,8 +98,8 @@ function estimateQuestionWeight(q: BookletQuestion): number {
     (sum, a) => sum + (a.text?.length ?? 0),
     0,
   );
-  const imgWeight = (q.images_json?.length ?? 0) * 1.15;
-  return 1 + (textLen + altLen) / 750 + imgWeight;
+  const imgWeight = (q.images_json?.length ?? 0) * 1.4;
+  return 0.95 + (textLen + altLen) / 620 + imgWeight;
 }
 
 function splitIntoTwoColumns(qs: BookletQuestion[]): {
@@ -275,7 +275,7 @@ export function paginateBooklet(
       const w = estimateQuestionWeight(candidate);
       if (
         pageQuestions.length >= 2 &&
-        (pageQuestions.length >= 4 || accumulatedWeight + w > 4.6)
+        (pageQuestions.length >= 4 || accumulatedWeight + w > 3.6)
       ) {
         break;
       }

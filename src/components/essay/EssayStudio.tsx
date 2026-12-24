@@ -1,18 +1,18 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  Award,
   BookOpen,
   Check,
-  CheckCircle2,
   ClipboardCheck,
+  FileText,
   Save,
   Sparkles,
-  XCircle,
 } from "lucide-react";
 import { saveEssayDraft, saveEssaySelfEvaluation } from "@/app/actions/essay";
+import { useWorkspace } from "@/lib/store/workspace-store";
 import {
   analyzeEssayLocally,
   C5_ELEMENTS,
@@ -24,7 +24,14 @@ import {
 } from "@/lib/pedagogy/essay-local-analyzer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
@@ -91,18 +98,6 @@ interface GradeResult {
   priority_next_steps: string[];
 }
 
-function isLocalSelfEvaluation(
-  data: GradeResult | LocalSelfEvaluationResult | null | undefined,
-): data is LocalSelfEvaluationResult {
-  return Boolean(data && typeof data === "object" && "source" in data && data.source === "self");
-}
-
-function isAiGradeResult(
-  data: GradeResult | LocalSelfEvaluationResult | null | undefined,
-): data is GradeResult {
-  return Boolean(data && typeof data === "object" && "c1" in data && "risk_alert" in data);
-}
-
 const LEVELS: CompetencyLevelScore[] = [0, 40, 80, 120, 160, 200];
 
 const DEFAULT_SCORES: Record<CompetencyKey, CompetencyLevelScore> = {
@@ -121,6 +116,9 @@ const DEFAULT_C5: Record<C5ElementKey, boolean> = {
   detalhamento: false,
 };
 
+const LINE_HEIGHT_PX = 28;
+const TOTAL_LINES = 30;
+
 export function EssayStudio({
   themes,
   referenceEssays,
@@ -132,45 +130,46 @@ export function EssayStudio({
   savedEssays: SavedEssayRow[];
   aiEnabled: boolean;
 }) {
-  const router = useRouter();
+  const { patchEssays } = useWorkspace();
   const defaultTheme = themes[0] ?? null;
 
-  const [mainTab, setMainTab] = useState<string>("escrever");
+  const [leftTab, setLeftTab] = useState<"proposta" | "analise" | "historico">("proposta");
   const [selectedYear, setSelectedYear] = useState<string>(
     defaultTheme ? String(defaultTheme.year) : "custom",
   );
   const [customTheme, setCustomTheme] = useState("");
   const [essayId, setEssayId] = useState<string | null>(null);
-  const [sheetTab, setSheetTab] = useState<"rascunho" | "definitiva">("definitiva");
+  const [sheetTab, setSheetTab] = useState<"definitiva" | "rascunho">("definitiva");
   const [draftText, setDraftText] = useState("");
   const [finalText, setFinalText] = useState("");
 
-  // Guided Self-Evaluation (100% AI-free)
-  const [scores, setScores] = useState<Record<CompetencyKey, CompetencyLevelScore>>(DEFAULT_SCORES);
+  // Guided Self-Evaluation Slide-Over
+  const [evalOpen, setEvalOpen] = useState(false);
+  const [scores, setScores] =
+    useState<Record<CompetencyKey, CompetencyLevelScore>>(DEFAULT_SCORES);
   const [c5Checklist, setC5Checklist] = useState<Record<C5ElementKey, boolean>>(DEFAULT_C5);
   const [selfNotes, setSelfNotes] = useState("");
   const [savingSelf, setSavingSelf] = useState(false);
-  const [selfSavedBanner, setSelfSavedBanner] = useState<string | null>(null);
-  const [selfResult, setSelfResult] = useState<LocalSelfEvaluationResult | null>(null);
 
   // Draft & optional AI state
   const [saving, setSaving] = useState(false);
-  const [draftSaved, setDraftSaved] = useState(false);
-  const [grading, setGrading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [aiNotice, setAiNotice] = useState<string | null>(null);
-  const [gradeData, setGradeData] = useState<{
-    totalScore: number;
-    grade: GradeResult;
-  } | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [gradingAi, setGradingAi] = useState(false);
+  const [aiGrade, setAiGrade] = useState<GradeResult | null>(null);
+  const [expandedRefId, setExpandedRefId] = useState<string | null>(null);
 
   const [savedEssays, setSavedEssays] = useState<SavedEssayRow[]>(initialSavedEssays);
 
+  const activeThemeObj = useMemo(
+    () => themes.find((t) => String(t.year) === selectedYear) ?? null,
+    [themes, selectedYear],
+  );
+
   const activeThemeTitle = useMemo(() => {
     if (selectedYear === "custom") return customTheme.trim() || "Tema livre";
-    const found = themes.find((t) => String(t.year) === selectedYear);
-    return found?.title ?? "Tema oficial do ENEM";
-  }, [selectedYear, customTheme, themes]);
+    return activeThemeObj?.title ?? "Tema oficial do ENEM";
+  }, [selectedYear, customTheme, activeThemeObj]);
 
   const activeExamYear = useMemo(() => {
     if (selectedYear === "custom") return null;
@@ -181,17 +180,15 @@ export function EssayStudio({
   // Real-time local analysis (100% AI-free)
   const localMetrics = useMemo(() => analyzeEssayLocally(finalText), [finalText]);
   const lineCount = localMetrics.estimatedLines;
-  const lineProgressPct = Math.min(100, Math.round((lineCount / 30) * 100));
+  const lineProgressPct = Math.min(100, Math.round((lineCount / TOTAL_LINES) * 100));
 
   const totalSelfScore =
     scores.c1 + scores.c2 + scores.c3 + scores.c4 + scores.c5;
-  const c5CheckedCount = C5_ELEMENTS.filter((el) => c5Checklist[el.key]).length;
-  const suggestedC5Score = (c5CheckedCount * 40) as CompetencyLevelScore;
 
   const handleSaveDraft = async () => {
     setSaving(true);
-    setDraftSaved(false);
-    setError(null);
+    setStatusNotice(null);
+    setErrorMsg(null);
     try {
       const res = await saveEssayDraft({
         essayId,
@@ -202,10 +199,9 @@ export function EssayStudio({
         lineCount,
       });
       setEssayId(res.essayId);
-      setDraftSaved(true);
-      router.refresh();
+      setStatusNotice("Rascunho salvo.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao salvar rascunho.");
+      setErrorMsg(err instanceof Error ? err.message : "Erro ao salvar.");
     } finally {
       setSaving(false);
     }
@@ -213,14 +209,12 @@ export function EssayStudio({
 
   const handleSaveSelfEvaluation = async () => {
     if (finalText.trim().length < 20) {
-      setError(
-        "Escreva sua redação na aba Versão Definitiva antes de salvar a autoavaliação.",
-      );
+      setErrorMsg("Escreva sua redação na aba Definitiva antes de autoavaliar.");
       return;
     }
     setSavingSelf(true);
-    setSelfSavedBanner(null);
-    setError(null);
+    setErrorMsg(null);
+    setStatusNotice(null);
     try {
       const res = await saveEssaySelfEvaluation({
         essayId,
@@ -233,14 +227,9 @@ export function EssayStudio({
         c5Checklist,
         notes: selfNotes,
       });
-      if (res.essayId) setEssayId(res.essayId);
-      setSelfResult(res.evaluation);
-      setSelfSavedBanner(
-        `Autoavaliação salva com ${res.totalScore}/1000 pontos no seu histórico!`,
-      );
-
-      // Update local savedEssays list immediately
       const resolvedId = res.essayId ?? essayId ?? `self-${Date.now()}`;
+      if (res.essayId) setEssayId(res.essayId);
+
       const newRow: SavedEssayRow = {
         id: resolvedId,
         exam_year: activeExamYear,
@@ -259,13 +248,17 @@ export function EssayStudio({
         ai_feedback_json: res.evaluation,
         created_at: new Date().toISOString(),
       };
-      setSavedEssays((prev) => [
+
+      const nextList = [
         newRow,
-        ...prev.filter((item) => item.id !== resolvedId),
-      ]);
-      router.refresh();
+        ...savedEssays.filter((item) => item.id !== resolvedId),
+      ];
+      setSavedEssays(nextList);
+      patchEssays(nextList);
+      setEvalOpen(false);
+      setStatusNotice(`Autoavaliação salva: ${res.totalScore}/1000`);
     } catch (err) {
-      setError(
+      setErrorMsg(
         err instanceof Error ? err.message : "Erro ao salvar autoavaliação.",
       );
     } finally {
@@ -273,793 +266,646 @@ export function EssayStudio({
     }
   };
 
-  const handleGradeWithAi = async () => {
-    if (finalText.trim().length < 20) {
-      setError(
-        "Escreva sua redação na aba Versão Definitiva antes de enviar para correção.",
-      );
+  const handleGradeAi = async () => {
+    if (!aiEnabled || finalText.trim().length < 50) {
+      setErrorMsg("Escreva pelo menos 50 caracteres na versão definitiva.");
       return;
     }
-    setGrading(true);
-    setError(null);
-    setAiNotice(null);
+    setGradingAi(true);
+    setErrorMsg(null);
+    setStatusNotice(null);
     try {
+      let targetId = essayId;
+      if (!targetId) {
+        const saved = await saveEssayDraft({
+          essayId: null,
+          examYear: activeExamYear,
+          themeTitle: activeThemeTitle,
+          draftText,
+          finalText,
+          lineCount,
+        });
+        targetId = saved.essayId;
+        setEssayId(targetId);
+      }
+
       const res = await fetch("/api/ai/grade-essay", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          essayId: essayId ?? undefined,
-          examYear: activeExamYear,
-          themeTitle: activeThemeTitle,
-          text: finalText,
-          lineCount: Math.max(1, lineCount),
-        }),
+        body: JSON.stringify({ essayId: targetId }),
       });
       const json = await res.json();
-      if (json.aiAvailable === false) {
-        setAiNotice(
-          json.message ??
-            "Corretor IA opcional não configurado neste ambiente. Utilize a Autoavaliação Guiada pela Cartilha INEP 2025 abaixo.",
-        );
-        return;
-      }
-      if (!res.ok) throw new Error(json.error ?? "Erro na correção.");
-      setEssayId(json.essayId);
-      setGradeData({ totalScore: json.totalScore, grade: json.grade });
-      router.refresh();
+      if (!res.ok) throw new Error(json.error ?? "Falha na correção por IA.");
+      setAiGrade(json.grade);
+      setStatusNotice(`Correção IA: ${json.totalScore}/1000`);
+      setLeftTab("analise");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao corrigir redação.");
+      setErrorMsg(err instanceof Error ? err.message : "Erro ao corrigir com IA.");
     } finally {
-      setGrading(false);
+      setGradingAi(false);
     }
   };
 
-  const handleLoadSavedEssay = (e: SavedEssayRow) => {
-    setEssayId(e.id);
-    setDraftText(e.draft_text);
-    setFinalText(e.final_text);
-    if (e.exam_year && themes.some((t) => t.year === e.exam_year)) {
-      setSelectedYear(String(e.exam_year));
+  const toggleC5Element = (key: C5ElementKey) => {
+    const next = { ...c5Checklist, [key]: !c5Checklist[key] };
+    setC5Checklist(next);
+    const count = C5_ELEMENTS.filter((el) => next[el.key]).length;
+    setScores((prev) => ({
+      ...prev,
+      c5: (count * 40) as CompetencyLevelScore,
+    }));
+  };
+
+  const loadSavedEssay = (row: SavedEssayRow) => {
+    setEssayId(row.id);
+    setDraftText(row.draft_text ?? "");
+    setFinalText(row.final_text ?? "");
+    if (row.exam_year) {
+      setSelectedYear(String(row.exam_year));
     } else {
       setSelectedYear("custom");
-      setCustomTheme(e.theme_title);
+      setCustomTheme(row.theme_title);
     }
-    if (isLocalSelfEvaluation(e.ai_feedback_json)) {
-      setSelfResult(e.ai_feedback_json);
-      setScores(e.ai_feedback_json.scores);
-      setC5Checklist(e.ai_feedback_json.c5Checklist);
-      setSelfNotes(e.ai_feedback_json.notes ?? "");
-      setGradeData(null);
-    } else if (isAiGradeResult(e.ai_feedback_json)) {
-      setGradeData({
-        totalScore: e.total_score ?? 0,
-        grade: e.ai_feedback_json,
-      });
-      setSelfResult(null);
-    }
-    setMainTab("escrever");
+    setStatusNotice(`Redação carregada (${row.line_count} linhas).`);
+  };
+
+  const activeText = sheetTab === "definitiva" ? finalText : draftText;
+  const setActiveText = (val: string) => {
+    setStatusNotice(null);
+    if (sheetTab === "definitiva") setFinalText(val);
+    else setDraftText(val);
   };
 
   return (
-    <Tabs value={mainTab} onValueChange={setMainTab} className="space-y-6">
-      <TabsList className="flex-wrap h-auto">
-        <TabsTrigger value="escrever">Escrever &amp; Autoavaliar (INEP 2025)</TabsTrigger>
-        <TabsTrigger value="historico">Minhas Redações ({savedEssays.length})</TabsTrigger>
-        <TabsTrigger value="nota1000">
-          Biblioteca Nota 1000 ({referenceEssays.length})
-        </TabsTrigger>
-      </TabsList>
-
-      <TabsContent value="escrever" className="space-y-6">
-        <div className="grid lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Theme + Real-Time Local Analyzer */}
-          <div className="lg:col-span-4 space-y-4">
-            <div className="border border-border rounded-lg p-5 bg-card space-y-4">
-              <div className="space-y-1.5">
-                <label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Proposta de Redação
-                </label>
-                <select
-                  value={selectedYear}
-                  onChange={(e) => setSelectedYear(e.target.value)}
-                  className="w-full h-9 rounded-md border border-input bg-background text-foreground px-3 text-xs"
-                >
-                  {themes.map((t) => (
-                    <option key={t.id} value={String(t.year)}>
-                      ENEM {t.year} — {t.title}
-                    </option>
-                  ))}
-                  <option value="custom">Tema customizado...</option>
-                </select>
-              </div>
-
-              {selectedYear === "custom" && (
-                <Input
-                  value={customTheme}
-                  onChange={(e) => setCustomTheme(e.target.value)}
-                  placeholder="Digite o recorte temático completo..."
-                />
+    <>
+      <div className="grid grid-cols-1 lg:grid-cols-12 h-full gap-4 min-h-0 overflow-hidden">
+        {/* Left Column (~40% -> 5/12): Theme selector + 3 contained tabs */}
+        <section className="lg:col-span-5 h-full flex flex-col min-h-0 gap-3 overflow-hidden">
+          {/* Theme selector */}
+          <div className="shrink-0 rounded-xl border border-border bg-card p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                Tema da Redação
+              </span>
+              {activeThemeObj && (
+                <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-secondary text-secondary-foreground">
+                  ENEM {activeThemeObj.year} · {activeThemeObj.axis}
+                </span>
               )}
+            </div>
 
-              <div className="border-t border-border pt-3 space-y-2">
-                <p className="font-mono text-[10px] uppercase tracking-wider text-primary">
-                  Tema Selecionado
-                </p>
-                <h2 className="font-serif text-lg font-medium leading-snug text-foreground">
-                  {activeThemeTitle}
-                </h2>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Desenvolva um texto dissertativo-argumentativo em modalidade escrita
-                  formal da língua portuguesa sobre o tema acima, apresentando proposta de
-                  intervenção que respeite os direitos humanos.
-                </p>
+            <select
+              aria-label="Selecionar tema"
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(e.target.value)}
+              className="w-full h-9 rounded-lg border border-input bg-background text-foreground px-3 text-xs"
+            >
+              {themes.map((t) => (
+                <option key={t.id} value={String(t.year)}>
+                  ENEM {t.year} — {t.title}
+                </option>
+              ))}
+              <option value="custom">Tema livre personalizado</option>
+            </select>
+
+            {selectedYear === "custom" && (
+              <Input
+                value={customTheme}
+                onChange={(e) => setCustomTheme(e.target.value)}
+                placeholder="Digite o tema da sua redação..."
+                className="h-9 text-xs"
+              />
+            )}
+          </div>
+
+          {/* 3 Internal Tabs */}
+          <div className="flex-1 min-h-0 rounded-xl border border-border bg-card flex flex-col overflow-hidden">
+            <div className="shrink-0 p-2 border-b border-border/70">
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted/70 p-1">
+                {(
+                  [
+                    { id: "proposta", label: "Proposta" },
+                    { id: "analise", label: "Análise" },
+                    { id: "historico", label: "Histórico & 1000" },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setLeftTab(t.id)}
+                    className={cn(
+                      "h-7 rounded-md text-xs font-medium transition-colors cursor-pointer truncate px-2",
+                      leftTab === t.id
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Real-time Local Analyzer (100% AI-free) */}
-            <div className="border border-border rounded-lg p-5 bg-card space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <p className="font-mono text-[11px] uppercase tracking-wider text-primary font-semibold">
-                  Análise Local em Tempo Real
-                </p>
-                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-secondary text-muted-foreground border border-border">
-                  Sem IA
-                </span>
-              </div>
-
-              {/* 7–30 lines gauge */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between font-mono text-xs">
-                  <span className="text-muted-foreground">Linhas estimadas (7–30):</span>
-                  <span
-                    className={cn(
-                      "font-semibold tabular-nums",
-                      localMetrics.lengthStatus === "excedida"
-                        ? "text-destructive"
-                        : localMetrics.lengthStatus === "insuficiente"
-                          ? "text-amber-800 dark:text-amber-300"
-                          : localMetrics.lengthStatus === "curta"
-                            ? "text-primary"
-                            : "text-emerald-700 dark:text-emerald-400",
+            <div className="flex-1 min-h-0 overflow-y-auto folio-scroll p-4 space-y-4">
+              {leftTab === "proposta" && (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-primary">
+                      Proposta Selecionada
+                    </span>
+                    <h2 className="font-heading text-base font-semibold text-foreground leading-snug">
+                      {activeThemeTitle}
+                    </h2>
+                    {activeThemeObj && (
+                      <p className="text-xs text-muted-foreground">
+                        Eixo temático: <strong className="text-foreground">{activeThemeObj.axis}</strong> ·{" "}
+                        {activeThemeObj.application_type === "regular"
+                          ? "1ª Aplicação"
+                          : activeThemeObj.application_type.toUpperCase()}
+                      </p>
                     )}
-                  >
-                    {lineCount} / 30
-                  </span>
+                  </div>
+
+                  <div className="rounded-xl border border-border/70 bg-secondary/35 p-3.5 space-y-2 text-xs text-muted-foreground">
+                    <p className="font-semibold text-foreground flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-primary" />
+                      Estrutura Dissertativo-Argumentativa
+                    </p>
+                    <ul className="space-y-1 list-disc pl-4">
+                      <li>Introdução: contextualização, recorte temático e tese clara.</li>
+                      <li>D1 e D2: argumentos distintos com repertório sociocultural produtivo.</li>
+                      <li>Conclusão (C5): 5 elementos (Agente, Ação, Meio/Modo, Efeito, Detalhamento).</li>
+                    </ul>
+                  </div>
                 </div>
-                <div className="h-2 w-full rounded-full bg-secondary overflow-hidden border border-border">
-                  <div
-                    className={cn(
-                      "h-full transition-all",
-                      localMetrics.lengthStatus === "excedida"
-                        ? "bg-destructive"
-                        : localMetrics.lengthStatus === "insuficiente"
-                          ? "bg-amber-600 dark:bg-amber-400"
-                          : localMetrics.lengthStatus === "adequada"
-                            ? "bg-emerald-600 dark:bg-emerald-400"
-                            : "bg-primary",
+              )}
+
+              {leftTab === "analise" && (
+                <div className="space-y-4">
+                  {/* Line meter */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-mono">
+                      <span className="text-muted-foreground">Extensão estimada</span>
+                      <span
+                        className={cn(
+                          "font-semibold",
+                          lineCount > TOTAL_LINES
+                            ? "text-destructive"
+                            : lineCount >= 24
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-foreground",
+                        )}
+                      >
+                        {lineCount} / {TOTAL_LINES} linhas
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-muted overflow-hidden">
+                      <div
+                        className={cn(
+                          "h-full transition-all duration-200",
+                          lineCount > TOTAL_LINES ? "bg-destructive" : "bg-primary",
+                        )}
+                        style={{ width: `${lineProgressPct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Quick stats */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-xl border border-border/70 bg-background/60 p-2.5 text-center">
+                      <div className="font-mono text-base font-semibold text-foreground">
+                        {localMetrics.wordCount}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">Palavras</div>
+                    </div>
+                    <div className="rounded-xl border border-border/70 bg-background/60 p-2.5 text-center">
+                      <div className="font-mono text-base font-semibold text-foreground">
+                        {localMetrics.paragraphCount}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">Parágrafos</div>
+                    </div>
+                    <div className="rounded-xl border border-border/70 bg-background/60 p-2.5 text-center">
+                      <div className="font-mono text-base font-semibold text-foreground">
+                        {localMetrics.totalConnectivesCount}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">Conectivos C4</div>
+                    </div>
+                  </div>
+
+                  {/* Detected C4 connectives */}
+                  {localMetrics.totalConnectivesCount > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        Operadores argumentativos detectados
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {[
+                          ...localMetrics.interParagraphConnectives,
+                          ...localMetrics.intraParagraphConnectives,
+                        ]
+                          .slice(0, 12)
+                          .map((conn, idx) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[11px] font-medium"
+                            >
+                              {conn}
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Alerts */}
+                  {localMetrics.alerts.length > 0 && (
+                    <div className="space-y-1.5">
+                      {localMetrics.alerts.map((alert, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>{alert}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Optional AI Grade summary */}
+                  {aiGrade && (
+                    <div className="rounded-xl border border-primary/30 bg-primary/5 p-3.5 space-y-2 text-xs">
+                      <p className="font-mono text-[10px] uppercase text-primary font-semibold">
+                        Resumo da Correção IA
+                      </p>
+                      <p className="text-foreground leading-relaxed">
+                        {aiGrade.overall_summary}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {leftTab === "historico" && (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      Suas Redações ({savedEssays.length})
+                    </span>
+                    {savedEssays.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        Nenhuma redação salva ainda.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {savedEssays.map((row) => (
+                          <button
+                            key={row.id}
+                            type="button"
+                            onClick={() => loadSavedEssay(row)}
+                            className="w-full text-left rounded-xl border border-border bg-background/60 hover:border-primary/50 p-3 transition-colors cursor-pointer space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-foreground truncate">
+                                {row.theme_title}
+                              </span>
+                              {row.total_score !== null && (
+                                <span className="font-mono text-xs font-semibold text-primary shrink-0">
+                                  {row.total_score}/1000
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
+                              <span>{row.line_count} linhas</span>
+                              <span>
+                                {new Date(row.created_at).toLocaleDateString("pt-BR")}
+                              </span>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
                     )}
-                    style={{ width: `${lineProgressPct}%` }}
-                  />
-                </div>
-              </div>
+                  </div>
 
-              {/* Counts grid */}
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded border border-border bg-background/60 p-2">
-                  <div className="font-mono text-base font-semibold tabular-nums text-foreground">
-                    {localMetrics.wordCount}
-                  </div>
-                  <div className="font-mono text-[10px] text-muted-foreground">palavras</div>
-                </div>
-                <div className="rounded border border-border bg-background/60 p-2">
-                  <div className="font-mono text-base font-semibold tabular-nums text-foreground">
-                    {localMetrics.paragraphCount}
-                  </div>
-                  <div className="font-mono text-[10px] text-muted-foreground">parágrafos</div>
-                </div>
-                <div className="rounded border border-border bg-background/60 p-2">
-                  <div className="font-mono text-base font-semibold tabular-nums text-foreground">
-                    {localMetrics.charCount}
-                  </div>
-                  <div className="font-mono text-[10px] text-muted-foreground">caracteres</div>
-                </div>
-              </div>
-
-              {/* Connectives C4 chips */}
-              <div className="space-y-2 border-t border-border pt-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                    Operadores C4 · Interparágrafos ({localMetrics.interParagraphConnectives.length})
-                  </span>
-                </div>
-                {localMetrics.interParagraphConnectives.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {localMetrics.interParagraphConnectives.map((c) => (
-                      <span
-                        key={c}
-                        className="font-mono text-[11px] px-2 py-0.5 rounded-full border border-primary/40 bg-primary/15 text-foreground"
-                      >
-                        {c}
+                  {referenceEssays.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-border/70">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-primary flex items-center gap-1">
+                        <Award className="w-3.5 h-3.5" />
+                        Exemplos Nota 1000 ({referenceEssays.length})
                       </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-muted-foreground">
-                    Nenhum operador interparágrafo detectado na abertura dos parágrafos ainda.
-                  </p>
-                )}
-
-                <div className="pt-1">
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                    Conectivos Intraparágrafos ({localMetrics.intraParagraphConnectives.length})
-                  </span>
-                </div>
-                {localMetrics.intraParagraphConnectives.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {localMetrics.intraParagraphConnectives.slice(0, 14).map((c) => (
-                      <span
-                        key={c}
-                        className="font-mono text-[11px] px-2 py-0.5 rounded-full border border-border bg-secondary text-secondary-foreground"
-                      >
-                        {c}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-muted-foreground">
-                    Use operadores como “visto que”, “entretanto”, “por conseguinte”, “a fim de”.
-                  </p>
-                )}
-              </div>
-
-              {/* Alerts */}
-              {localMetrics.alerts.length > 0 && (
-                <div className="space-y-1.5 border-t border-border pt-3">
-                  <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                    Alertas da Folha Oficial
-                  </p>
-                  <ul className="space-y-1.5">
-                    {localMetrics.alerts.map((alert, i) => (
-                      <li
-                        key={i}
-                        className="text-[11px] leading-relaxed text-amber-900 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-2.5 py-1.5"
-                      >
-                        {alert}
-                      </li>
-                    ))}
-                  </ul>
+                      <div className="space-y-2">
+                        {referenceEssays.map((ref) => {
+                          const expanded = expandedRefId === ref.id;
+                          return (
+                            <div
+                              key={ref.id}
+                              className="rounded-xl border border-border bg-background/60 p-3 space-y-2"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedRefId(expanded ? null : ref.id)
+                                }
+                                className="w-full text-left flex items-center justify-between gap-2 cursor-pointer"
+                              >
+                                <span className="text-xs font-medium text-foreground">
+                                  ENEM {ref.year} · {ref.author_label}
+                                </span>
+                                <span className="font-mono text-[10px] text-primary">
+                                  {expanded ? "Ocultar" : "Ler"}
+                                </span>
+                              </button>
+                              {expanded && (
+                                <div className="text-xs text-muted-foreground space-y-2 pt-2 border-t border-border/60 whitespace-pre-line leading-relaxed">
+                                  {ref.essay_text}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           </div>
+        </section>
 
-          {/* Right: 30-line Ruled Sheet */}
-          <div className="lg:col-span-8 border border-border rounded-lg p-5 bg-card space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+        {/* Right Column (~60% -> 7/12): Official 30-Line Ruled Sheet */}
+        <section className="lg:col-span-7 h-full flex flex-col min-h-0 rounded-xl border border-border bg-card overflow-hidden">
+          {/* Toolbar */}
+          <div className="shrink-0 px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-card">
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center gap-1 rounded-lg bg-muted/70 p-0.5">
                 <button
                   type="button"
                   onClick={() => setSheetTab("definitiva")}
                   className={cn(
-                    "px-3 py-1 rounded text-xs font-medium border transition-colors",
+                    "h-7 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer",
                     sheetTab === "definitiva"
-                      ? "border-primary bg-primary/15 text-foreground"
-                      : "border-border text-muted-foreground hover:text-foreground",
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  Versão Definitiva
+                  Definitiva
                 </button>
                 <button
                   type="button"
                   onClick={() => setSheetTab("rascunho")}
                   className={cn(
-                    "px-3 py-1 rounded text-xs font-medium border transition-colors",
+                    "h-7 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer",
                     sheetTab === "rascunho"
-                      ? "border-primary bg-primary/15 text-foreground"
-                      : "border-border text-muted-foreground hover:text-foreground",
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   Rascunho
                 </button>
               </div>
+              <span className="font-mono text-xs text-muted-foreground hidden sm:inline">
+                {lineCount}/{TOTAL_LINES} linhas
+              </span>
+            </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={saving}
+                onClick={handleSaveDraft}
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? "Salvando..." : "Salvar"}</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                onClick={() => setEvalOpen(true)}
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                <span>Autoavaliar C1–C5</span>
+              </Button>
+              {aiEnabled && (
                 <Button
                   type="button"
-                  variant="outline"
                   size="sm"
-                  onClick={handleSaveDraft}
-                  disabled={saving}
+                  variant="secondary"
+                  disabled={gradingAi}
+                  onClick={handleGradeAi}
                 >
-                  <Save className="w-3.5 h-3.5 mr-1.5" />
-                  {saving ? "Salvando..." : draftSaved ? "Rascunho salvo" : "Salvar rascunho"}
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{gradingAi ? "Corrigindo..." : "Corrigir com IA"}</span>
                 </Button>
+              )}
+            </div>
+          </div>
 
-                {aiEnabled ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={handleGradeWithAi}
-                    disabled={grading}
+          {(statusNotice || errorMsg) && (
+            <div
+              className={cn(
+                "shrink-0 px-4 py-1.5 text-xs border-b border-border flex items-center gap-2",
+                errorMsg
+                  ? "bg-destructive/10 text-destructive"
+                  : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+              )}
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span>{errorMsg ?? statusNotice}</span>
+            </div>
+          )}
+
+          {/* 30-Line Ruled Sheet */}
+          <div className="flex-1 min-h-0 overflow-y-auto folio-scroll bg-background/40">
+            <div
+              className="flex min-h-full"
+              style={{ minHeight: `${TOTAL_LINES * LINE_HEIGHT_PX + 24}px` }}
+            >
+              {/* Line Numbers 1-30 */}
+              <div
+                aria-hidden="true"
+                className="shrink-0 w-11 border-r border-border/70 bg-muted/25 py-3 select-none flex flex-col items-end pr-2.5 font-mono text-[11px] text-muted-foreground/70"
+              >
+                {Array.from({ length: TOTAL_LINES }, (_, i) => (
+                  <div
+                    key={i + 1}
+                    style={{
+                      height: `${LINE_HEIGHT_PX}px`,
+                      lineHeight: `${LINE_HEIGHT_PX}px`,
+                    }}
                   >
-                    <Sparkles className="w-3.5 h-3.5 mr-1.5" />
-                    {grading ? "Corrigindo (Gemini)..." : "Corrigir com IA (Gemini)"}
-                  </Button>
-                ) : (
-                  <span className="font-mono text-[11px] px-2.5 py-1 rounded border border-border bg-secondary text-muted-foreground">
-                    Corretor IA opcional (ative via GEMINI_API_KEY)
+                    {String(i + 1).padStart(2, "0")}
+                  </div>
+                ))}
+              </div>
+
+              {/* Ruled Textarea */}
+              <div className="flex-1 min-w-0 relative py-3 px-4">
+                <textarea
+                  value={activeText}
+                  onChange={(e) => setActiveText(e.target.value)}
+                  placeholder={
+                    sheetTab === "definitiva"
+                      ? "Escreva aqui sua versão definitiva respeitando o limite de 30 linhas..."
+                      : "Use esta folha para estruturar sua tese, repertórios e argumentos..."
+                  }
+                  spellCheck
+                  className="w-full h-full min-h-[840px] resize-none bg-transparent border-0 outline-none text-[15px] text-foreground placeholder:text-muted-foreground/50 font-sans"
+                  style={{
+                    lineHeight: `${LINE_HEIGHT_PX}px`,
+                    backgroundImage: `repeating-linear-gradient(to bottom, transparent 0px, transparent ${LINE_HEIGHT_PX - 1}px, color-mix(in oklch, var(--border) 60%, transparent) ${LINE_HEIGHT_PX - 1}px, color-mix(in oklch, var(--border) 60%, transparent) ${LINE_HEIGHT_PX}px)`,
+                    backgroundAttachment: "local",
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Guided C1-C5 Self-Evaluation Slide-Over Sheet */}
+      <Sheet open={evalOpen} onOpenChange={setEvalOpen}>
+        <SheetContent
+          side="right"
+          className="w-full sm:max-w-xl flex flex-col gap-0 p-0 overflow-hidden"
+        >
+          <SheetHeader className="shrink-0 border-b border-border px-5 py-4">
+            <div className="flex items-center justify-between pr-8">
+              <div>
+                <SheetTitle>Autoavaliação Guiada (C1–C5)</SheetTitle>
+                <SheetDescription>
+                  Cartilha do Participante INEP 2025
+                </SheetDescription>
+              </div>
+              <div className="text-right">
+                <div className="font-mono text-2xl font-bold text-primary">
+                  {totalSelfScore}
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {" "}
+                    / 1000
                   </span>
-                )}
+                </div>
               </div>
             </div>
+          </SheetHeader>
 
-            {error && (
-              <p className="text-xs text-destructive border border-destructive/40 bg-destructive/10 rounded p-2.5">
-                {error}
-              </p>
-            )}
-
-            {aiNotice && (
-              <p className="text-xs text-muted-foreground border border-border bg-secondary/40 rounded p-2.5">
-                {aiNotice}
-              </p>
-            )}
-
-            <Textarea
-              value={sheetTab === "definitiva" ? finalText : draftText}
-              onChange={(e) => {
-                setDraftSaved(false);
-                if (sheetTab === "definitiva") setFinalText(e.target.value);
-                else setDraftText(e.target.value);
-              }}
-              rows={18}
-              placeholder={
-                sheetTab === "definitiva"
-                  ? "Redija aqui a versão definitiva (entre 8 e 30 linhas, dividindo em parágrafos com Enter)..."
-                  : "Espaço livre para rascunho e projeto de texto..."
-              }
-              className="essay-ruled-sheet font-serif text-[15px] min-h-[480px] resize-y bg-background p-4 text-foreground"
-            />
-          </div>
-        </div>
-
-        {/* Guided Self-Evaluation Section (ALWAYS AVAILABLE · 100% AI-FREE) */}
-        <section className="border border-primary/40 rounded-lg p-5 sm:p-6 bg-card space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-primary font-semibold">
-                <ClipboardCheck className="w-3.5 h-3.5" />
-                Autoavaliação Guiada · Rubrica Oficial INEP 2025 (100% Sem IA)
-              </div>
-              <h3 className="font-serif text-2xl font-medium text-foreground">
-                Avalie sua Redação por Competência (C1–C5)
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Selecione o nível oficial da Cartilha INEP 2025 em cada competência e salve
-                para acompanhar sua evolução no Painel.
-              </p>
-            </div>
-            <div className="text-left sm:text-right shrink-0">
-              <div className="font-mono text-[11px] uppercase text-muted-foreground">
-                Nota da Autoavaliação
-              </div>
-              <div className="font-mono text-3xl font-semibold text-primary tabular-nums">
-                {totalSelfScore} / 1000
-              </div>
-            </div>
-          </div>
-
-          {/* C1-C5 Interactive Rubric Selectors */}
-          <div className="grid md:grid-cols-2 xl:grid-cols-5 gap-4">
+          <div className="flex-1 min-h-0 overflow-y-auto folio-scroll p-5 space-y-5">
             {INEP_RUBRIC_COMPETENCIES.map((comp) => {
-              const currentScore = scores[comp.key];
-              const activeLevel =
-                comp.levels.find((l) => l.score === currentScore) ?? comp.levels[0];
+              const selectedScore = scores[comp.key];
+              const levelObj = comp.levels.find((l) => l.score === selectedScore);
 
               return (
                 <div
                   key={comp.key}
-                  className="border border-border rounded-md p-4 bg-background/60 flex flex-col justify-between gap-3"
+                  className="rounded-xl border border-border bg-background/60 p-3.5 space-y-2.5"
                 >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-foreground">
-                        {comp.key.toUpperCase()} · {comp.shortTitle}
-                      </span>
-                      <span className="font-mono text-sm font-semibold text-primary tabular-nums">
-                        {currentScore}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-6 gap-1">
-                      {LEVELS.map((lvl) => (
-                        <button
-                          key={lvl}
-                          type="button"
-                          onClick={() =>
-                            setScores((prev) => ({ ...prev, [comp.key]: lvl }))
-                          }
-                          className={cn(
-                            "py-1.5 rounded border font-mono text-[11px] font-medium transition-colors",
-                            currentScore === lvl
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-card text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          {lvl}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="rounded border border-border/70 bg-secondary/40 p-2.5 space-y-1">
-                      <div className="text-xs font-medium text-foreground">
-                        {activeLevel.title}
-                      </div>
-                      <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        {activeLevel.summary}
-                      </p>
-                    </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      {comp.label} · {comp.shortTitle}
+                    </span>
+                    <span className="font-mono text-xs font-bold text-primary">
+                      {selectedScore}
+                    </span>
                   </div>
+
+                  {/* Segmented 0 - 200 control */}
+                  <div className="grid grid-cols-6 gap-1 rounded-lg bg-muted/70 p-1">
+                    {LEVELS.map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() =>
+                          setScores((prev) => ({ ...prev, [comp.key]: lvl }))
+                        }
+                        className={cn(
+                          "h-7 rounded-md font-mono text-xs font-medium transition-colors cursor-pointer",
+                          selectedScore === lvl
+                            ? "bg-primary text-primary-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {lvl}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* 1-line objective summary from INEP 2025 */}
+                  {levelObj && (
+                    <p className="text-xs text-muted-foreground leading-snug line-clamp-2">
+                      <strong className="text-foreground">{levelObj.title}:</strong>{" "}
+                      {levelObj.summary}
+                    </p>
+                  )}
+
+                  {/* 5 clickable pills for C5 elements */}
+                  {comp.key === "c5" && (
+                    <div className="pt-1.5 border-t border-border/60 space-y-1.5">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        5 Elementos da Proposta de Intervenção (40 pts cada)
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {C5_ELEMENTS.map((el) => {
+                          const active = c5Checklist[el.key];
+                          return (
+                            <button
+                              key={el.key}
+                              type="button"
+                              onClick={() => toggleC5Element(el.key)}
+                              className={cn(
+                                "h-7 px-2.5 rounded-full border text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer",
+                                active
+                                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                  : "border-border bg-card text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {active && <Check className="w-3 h-3" />}
+                              <span>{el.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
-          </div>
 
-          {/* C5 5-Elements Interactive Checklist */}
-          <div className="border border-border rounded-md p-4 bg-background/60 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="font-mono text-[11px] uppercase tracking-wider text-foreground font-semibold">
-                  Checklist C5 — 5 Elementos da Proposta de Intervenção ({c5CheckedCount}/5)
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Referência INEP: cada elemento válido equivale a 40 pontos ({suggestedC5Score}{" "}
-                  pts sugeridos para C5).
-                </p>
-              </div>
-              {scores.c5 !== suggestedC5Score && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() =>
-                    setScores((prev) => ({ ...prev, c5: suggestedC5Score }))
-                  }
-                >
-                  Aplicar coerência ({suggestedC5Score} pts na C5)
-                </Button>
-              )}
-            </div>
-
-            <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-              {C5_ELEMENTS.map((el) => {
-                const checked = c5Checklist[el.key];
-                return (
-                  <button
-                    key={el.key}
-                    type="button"
-                    onClick={() =>
-                      setC5Checklist((prev) => ({ ...prev, [el.key]: !prev[el.key] }))
-                    }
-                    className={cn(
-                      "text-left border rounded-md p-3 transition space-y-1",
-                      checked
-                        ? "border-emerald-600/60 dark:border-emerald-500/60 bg-emerald-500/10"
-                        : "border-border bg-card hover:border-muted-foreground/50",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="text-xs font-semibold text-foreground">
-                        {el.label}
-                      </span>
-                      {checked ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                      ) : (
-                        <span className="w-4 h-4 rounded-full border border-border shrink-0" />
-                      )}
-                    </div>
-                    <p className="text-[11px] text-muted-foreground leading-snug">
-                      {el.description}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Personal improvement notes + Save */}
-          <div className="space-y-3">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
-                Anotações pessoais de melhoria (para sua próxima redação)
+              <label className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                Observações pessoais (opcional)
               </label>
               <Textarea
-                rows={3}
                 value={selfNotes}
                 onChange={(e) => setSelfNotes(e.target.value)}
-                placeholder="Ex.: Preciso detalhar melhor o agente na C5 e evitar repetir 'desse modo' na C4..."
+                rows={2}
+                placeholder="Pontos para melhorar na próxima redação..."
+                className="text-xs"
               />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  type="button"
-                  onClick={handleSaveSelfEvaluation}
-                  disabled={savingSelf}
-                >
-                  <Check className="w-4 h-4 mr-1.5" />
-                  {savingSelf ? "Salvando autoavaliação..." : "Salvar Autoavaliação"}
-                </Button>
-                {selfSavedBanner && (
-                  <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                    {selfSavedBanner}
-                  </span>
-                )}
-              </div>
-              <span className="font-mono text-xs text-muted-foreground">
-                Alimenta o gráfico de evolução e alertas C1–C5 do Painel
-              </span>
             </div>
           </div>
 
-          {selfResult && (
-            <div className="border-t border-border pt-4 space-y-3 text-xs">
-              <p className="text-sm text-foreground">{selfResult.summary}</p>
-              <div className="grid md:grid-cols-2 gap-3">
-                {selfResult.strengths.length > 0 && (
-                  <div className="rounded-md border border-emerald-600/35 bg-emerald-500/10 p-3 space-y-1">
-                    <p className="font-mono text-[10px] uppercase tracking-wider text-emerald-800 dark:text-emerald-300 font-semibold">
-                      Pontos Fortes
-                    </p>
-                    <ul className="list-disc pl-4 space-y-1 text-foreground/90">
-                      {selfResult.strengths.map((s, i) => (
-                        <li key={i}>{s}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {selfResult.improvements.length > 0 && (
-                  <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-3 space-y-1">
-                    <p className="font-mono text-[10px] uppercase tracking-wider text-amber-900 dark:text-amber-300 font-semibold">
-                      Próximos Ganhos Prioritários
-                    </p>
-                    <ul className="list-disc pl-4 space-y-1 text-foreground/90">
-                      {selfResult.improvements.map((s, i) => (
-                        <li key={i}>{s}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Optional AI Grading Result */}
-        {gradeData && (
-          <section className="border border-border rounded-lg p-6 bg-card space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-              <div>
-                <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
-                  Laudo Calibrado via Gemini · Cartilha INEP 2025
-                </p>
-                <h3 className="font-serif text-2xl font-medium text-foreground">
-                  Resultado da Banca IA
-                </h3>
-              </div>
-              <div className="text-right">
-                <div className="font-mono text-3xl font-semibold text-primary tabular-nums">
-                  {gradeData.totalScore} / 1000
-                </div>
-              </div>
-            </div>
-
-            {gradeData.grade.risk_alert.has_risk && (
-              <div className="border border-amber-500/50 bg-amber-500/10 rounded-md p-4 space-y-1">
-                <div className="flex items-center gap-2 text-sm font-medium text-amber-900 dark:text-amber-300">
-                  <AlertTriangle className="w-4 h-4" />
-                  Alerta de Risco: {gradeData.grade.risk_alert.reason}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {gradeData.grade.risk_alert.evidence}
-                </p>
-              </div>
-            )}
-
-            <div className="grid sm:grid-cols-5 gap-3">
-              {(
-                [
-                  { key: "c1", label: "C1 · Norma", data: gradeData.grade.c1 },
-                  { key: "c2", label: "C2 · Tema/Rep.", data: gradeData.grade.c2 },
-                  { key: "c3", label: "C3 · Projeto", data: gradeData.grade.c3 },
-                  { key: "c4", label: "C4 · Coesão", data: gradeData.grade.c4 },
-                  { key: "c5", label: "C5 · Proposta", data: gradeData.grade.c5 },
-                ] as const
-              ).map((comp) => (
-                <div
-                  key={comp.key}
-                  className="border border-border rounded-md p-3 bg-background/60 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {comp.label}
-                    </span>
-                    <span className="font-mono text-base font-semibold text-primary">
-                      {comp.data.score}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    {comp.data.justification}
-                  </p>
-                </div>
-              ))}
-            </div>
-
-            <div className="border border-border rounded-md p-4 bg-background/60 space-y-2">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                Checklist C5 — 5 Elementos da Proposta de Intervenção
-              </p>
-              <div className="flex flex-wrap gap-2.5 text-xs">
-                {(
-                  [
-                    { k: "agente", label: "Agente" },
-                    { k: "acao", label: "Ação" },
-                    { k: "meio_modo", label: "Meio / Modo" },
-                    { k: "efeito", label: "Efeito" },
-                    { k: "detalhamento", label: "Detalhamento" },
-                  ] as const
-                ).map((el) => {
-                  const ok = gradeData.grade.c5.elements[el.k];
-                  return (
-                    <span
-                      key={el.k}
-                      className={cn(
-                        "inline-flex items-center gap-1 px-2.5 py-1 rounded border",
-                        ok
-                          ? "border-emerald-600/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
-                          : "border-destructive/40 bg-destructive/10 text-destructive",
-                      )}
-                    >
-                      {ok ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <XCircle className="w-3.5 h-3.5" />
-                      )}
-                      {el.label}
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-
-            {gradeData.grade.highlights.length > 0 && (
-              <div className="space-y-3">
-                <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Trechos Destacados &amp; Sugestões de Reescrita
-                </p>
-                <div className="grid md:grid-cols-2 gap-3">
-                  {gradeData.grade.highlights.map((h, i) => (
-                    <div
-                      key={i}
-                      className="border border-border rounded-md p-3.5 bg-background/60 space-y-2 text-xs"
-                    >
-                      <div className="font-mono text-[10px] text-primary">
-                        {h.competence}
-                      </div>
-                      <p className="italic text-muted-foreground">“{h.excerpt}”</p>
-                      <p className="text-foreground">
-                        <strong>Problema:</strong> {h.issue}
-                      </p>
-                      <p className="text-emerald-800 dark:text-emerald-300">
-                        <strong>Reescrita sugerida:</strong> {h.rewrite_suggestion}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="border-t border-border pt-4 text-sm space-y-2 text-foreground">
-              <p>{gradeData.grade.overall_summary}</p>
-              {gradeData.grade.priority_next_steps.length > 0 && (
-                <ul className="list-disc pl-5 text-xs text-muted-foreground space-y-1">
-                  {gradeData.grade.priority_next_steps.map((s, i) => (
-                    <li key={i}>{s}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </section>
-        )}
-      </TabsContent>
-
-      <TabsContent value="historico" className="space-y-3">
-        {savedEssays.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-8">
-            Você ainda não salvou ou avaliou nenhuma redação.
-          </p>
-        ) : (
-          savedEssays.map((e) => (
-            <div
-              key={e.id}
-              className="border border-border rounded-lg p-4 bg-card flex flex-wrap items-center justify-between gap-4"
+          <SheetFooter className="shrink-0 border-t border-border px-5 py-3 flex-row items-center justify-between gap-2 bg-card">
+            <Button
+              type="button"
+              variant="ghost"
+              size="md"
+              onClick={() => setEvalOpen(false)}
             >
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-sm text-foreground">
-                    {e.theme_title}
-                  </span>
-                  {e.status === "graded" && (
-                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-secondary text-secondary-foreground border border-border">
-                      {e.evaluation_mode === "self" ? "Autoavaliação" : "Banca IA"}
-                    </span>
-                  )}
-                </div>
-                <div className="font-mono text-xs text-muted-foreground">
-                  {new Date(e.created_at).toLocaleDateString("pt-BR")} · {e.line_count} linhas ·{" "}
-                  {e.status === "graded" ? "Avaliada" : "Rascunho"}
-                  {e.c1_score !== null &&
-                    ` · C1:${e.c1_score} C2:${e.c2_score ?? "-"} C3:${e.c3_score ?? "-"} C4:${e.c4_score ?? "-"} C5:${e.c5_score ?? "-"}`}
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                {e.total_score !== null && (
-                  <span className="font-mono text-lg font-semibold text-primary tabular-nums">
-                    {e.total_score} pts
-                  </span>
-                )}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => handleLoadSavedEssay(e)}
-                >
-                  Carregar no editor
-                </Button>
-              </div>
-            </div>
-          ))
-        )}
-      </TabsContent>
-
-      <TabsContent value="nota1000" className="space-y-4">
-        <div className="grid gap-5">
-          {referenceEssays.map((ref) => (
-            <article
-              key={ref.id}
-              className="border border-border rounded-lg p-6 bg-card space-y-4"
+              Fechar
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="md"
+              disabled={savingSelf}
+              onClick={handleSaveSelfEvaluation}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                <div>
-                  <span className="font-mono text-xs text-primary">
-                    ENEM {ref.year} · Nota 1000
-                  </span>
-                  <h3 className="font-serif text-xl font-medium text-foreground">
-                    {ref.theme_title}
-                  </h3>
-                  <p className="text-xs text-muted-foreground">{ref.author_label}</p>
-                </div>
-                <BookOpen className="w-4 h-4 text-muted-foreground" />
-              </div>
-
-              <div className="font-serif text-[15px] leading-relaxed whitespace-pre-line text-foreground/95">
-                {ref.essay_text}
-              </div>
-
-              {ref.commentary_md && (
-                <div className="border-t border-border pt-4 text-xs text-muted-foreground whitespace-pre-line leading-relaxed">
-                  <strong className="text-foreground block mb-1">
-                    Análise por Competência:
-                  </strong>
-                  {ref.commentary_md}
-                </div>
-              )}
-            </article>
-          ))}
-        </div>
-      </TabsContent>
-    </Tabs>
+              {savingSelf ? "Salvando..." : `Salvar Avaliação (${totalSelfScore}/1000)`}
+            </Button>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+    </>
   );
 }
