@@ -23,7 +23,7 @@ const jetbrains = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Fólio — Preparação Editorial para o ENEM (2009–2026)",
+  title: "Fólio",
   description:
     "Plataforma de estudo para o ENEM com acervo oficial 2009–2026 (Regular, PPL e Digital), simulados em duas colunas com TRI, Professor IA em cache, revisão espaçada e corretor de redação calibrado na Cartilha INEP 2025.",
 };
